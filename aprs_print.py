@@ -1,5 +1,6 @@
+import json
 import logging
-from typing import Any
+from typing import Any, TextIO
 
 from ogn.client import AprsClient
 from ogn.parser import parse, AprsParseError
@@ -12,6 +13,11 @@ aprs_user = "N0CALL"
 # Area filter syntax: a/lat1/lon1/lat2/lon2 (north/west/south/east bounding box).
 # This box covers roughly Birmingham down to the south coast of England.
 aprs_filter = "a/52.2/-1.6/50.9/1.4"
+
+# JSON Lines: one JSON object per beacon, appended as it arrives. Unlike a
+# single JSON array, this can be appended to without rewriting the file and
+# stays valid even if the process is killed mid-stream.
+output_path = "beacons.jsonl"
 
 
 def format_status(beacon: Beacon) -> str:
@@ -105,7 +111,7 @@ def format_server(beacon: Beacon) -> str:
     )
 
 
-def process_beacon(raw_message: str) -> None:
+def process_beacon(raw_message: str, jsonl_file: TextIO) -> None:
     # Server keepalive/status lines start with "#" and aren't APRS packets, so
     # there's nothing to parse - just echo them.
     if raw_message.startswith("#"):
@@ -118,6 +124,12 @@ def process_beacon(raw_message: str) -> None:
     except AprsParseError as e:
         print(f"Error parsing message: {e}")
         return
+
+    # beacon can contain datetime objects (e.g. "timestamp"), which json
+    # can't serialize natively - default=str converts anything it doesn't
+    # recognize (datetimes included) to its string form instead of raising.
+    jsonl_file.write(json.dumps(beacon, default=str) + "\n")
+    jsonl_file.flush()
 
     # Beacons can be position reports, weather-station updates, receiver
     # status, server banners, or plain comments - dispatch to the formatter
@@ -145,9 +157,13 @@ def main() -> None:
     client.connect()
 
     try:
-        # run() blocks, calling process_beacon() for every line received.
-        # autoreconnect=True keeps the client alive across dropped connections.
-        client.run(callback=process_beacon, autoreconnect=True)
+        # "a" (append) so re-running the script doesn't clobber earlier data.
+        with open(output_path, "a", encoding="utf-8") as jsonl_file:
+            # run() blocks, calling process_beacon() for every line received.
+            # autoreconnect=True keeps the client alive across dropped
+            # connections. Extra kwargs (jsonl_file) are forwarded straight
+            # through to process_beacon() on every call.
+            client.run(callback=process_beacon, autoreconnect=True, jsonl_file=jsonl_file)
     except KeyboardInterrupt:
         print("\nStopping...")
     finally:
