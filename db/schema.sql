@@ -8,7 +8,7 @@
 --     from the beacon_type = 'receiver' position beacons that already flow
 --     through the feed.
 --   - ddb_devices mirrors the OGN device database (identity lookups), fully
---     refreshed on each ddb_snapshot.py run.
+--     refreshed on each ogn_device_db_capture.py run.
 --
 -- No foreign keys between these tables on purpose: the live beacon stream,
 -- the DDB refresh, and receiver sightings all arrive independently and out
@@ -143,7 +143,7 @@ CREATE INDEX ON receivers USING GIST (geom);
 
 -- ============================================================================
 -- ddb_devices: mirror of the OGN device database (identity lookups).
--- Fully refreshed on each ddb_snapshot.py run - see notes when we update
+-- Fully refreshed on each ogn_device_db_capture.py run - see notes when we update
 -- that script: simplest safe approach is TRUNCATE + bulk insert inside one
 -- transaction, so this table always exactly mirrors the upstream snapshot.
 -- ============================================================================

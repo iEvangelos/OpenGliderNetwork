@@ -60,9 +60,9 @@ wheels = [
 ]
 
 [[package]]
-name = "flarm-t"
-version = "0.1.0"
-source = { virtual = "." }
+name = "OGN-LiveFeedTracker"
+version = "0.0.2"
+source = { editable = "." }
 dependencies = [
     { name = "ogn-client" },
 ]

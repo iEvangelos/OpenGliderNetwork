@@ -12,7 +12,7 @@ wheels/
 # Generated APRS beacon output
 data/
 
-# macOS
+# macOS generated files
 .DS_Store
 
 # Secrets - never commit actual credentials, only .env.example
