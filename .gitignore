@@ -17,3 +17,6 @@ data/
 
 # Secrets - never commit actual credentials, only .env.example
 .env
+
+# Claude - ignore the local Claude preferences directory
+.claude/
