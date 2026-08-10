@@ -10,4 +10,7 @@ wheels/
 .venv
 
 # Generated APRS beacon output
-*.jsonl
+data/*
+
+# macOS 
+.DS_Store
