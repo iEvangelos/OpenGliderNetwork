@@ -17,7 +17,7 @@ aprs_filter = "a/52.2/-1.6/50.9/1.4"
 # JSON Lines: one JSON object per beacon, appended as it arrives. Unlike a
 # single JSON array, this can be appended to without rewriting the file and
 # stays valid even if the process is killed mid-stream.
-output_path = "beacons.jsonl"
+output_path = "data/beacons.jsonl"
 
 
 def format_status(beacon: Beacon) -> str:
