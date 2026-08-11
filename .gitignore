@@ -20,3 +20,6 @@ data/
 
 # Claude - ignore the local Claude preferences directory
 .claude/
+
+# VS Code - ignore the local VS Code settings directory
+.vscode/
