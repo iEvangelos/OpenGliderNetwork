@@ -87,6 +87,20 @@ def test_every_position_query_exposes_a_transmission_source():
     assert "ELSE 'Other'" in queries.SOURCE_EXPR
 
 
+def test_aircraft_type_prefers_the_registry_over_the_beacon():
+    """Devices transmit 0, 10 or 14 for a mix of gliders, Cessnas and helicopters.
+
+    Those codes are unknown or unallocated in the OGN specification and nothing
+    can be inferred from them, so the registry's classification wins where there
+    is one. This drives both the type filter and which icon is drawn.
+    """
+    for sql in (queries.LIVE_SQL, queries.PLAYBACK_SQL, queries.AIRCRAFT_SQL):
+        assert "AS aircraft_type" in sql
+    resolved = " ".join(queries.RESOLVED_AIRCRAFT_TYPE.split())
+    assert "d.aircraft_type NOT IN (0, 10, 14)" in resolved
+    assert "ELSE p.aircraft_type" in resolved, "must fall back to the beacon"
+
+
 def test_playback_deduplicates_preferring_strongest_signal():
     """1.5 receivers hear the average fix; undeduplicated they stack and jitter."""
     assert "DISTINCT ON (address, time_bucket" in queries.PLAYBACK_SQL
@@ -162,6 +176,47 @@ def test_source_carries_information_beacon_type_does_not(client):
     # catch-all and would mean the dstcall mapping has a gap.
     unmapped = [a["address"] for a in unknown if a["source"] == "Other"]
     assert not unmapped, f"dstcall mapping has a gap for: {unmapped[:5]}"
+
+
+def test_registry_rescues_a_useless_beacon_type(client):
+    """End-to-end version of the resolution rule, against real captured data.
+
+    Finds an aircraft whose device transmitted an uninformative type code but
+    which the registry classifies properly, and asserts the API reports the
+    registry's answer. Without this the glider icon never appears for the
+    several models that transmit code 14.
+    """
+    import psycopg
+
+    from ogn_utilities.db import connect
+
+    try:
+        with connect(autocommit=True, attempts=1) as conn:
+            row = conn.execute("""
+                SELECT DISTINCT ON (p.address)
+                       p.address, p.aircraft_type AS beacon_code,
+                       d.aircraft_type AS registry_code
+                FROM aircraft_positions p
+                JOIN ddb_device_versions d
+                  ON d.device_id = p.address AND d.valid_to IS NULL
+                WHERE p.time > now() - interval '2 minutes'
+                  AND p.address IS NOT NULL
+                  AND p.aircraft_type IN (0, 10, 14)
+                  AND d.aircraft_type NOT IN (0, 10, 14)
+                ORDER BY p.address, p.time DESC
+                LIMIT 1
+            """).fetchone()
+    except psycopg.Error as e:  # pragma: no cover
+        pytest.skip(f"database unavailable: {e}")
+    if not row:
+        pytest.skip("no aircraft currently needs the registry to rescue its type")
+
+    address, beacon_code, registry_code = row
+    reported = {a["address"]: a for a in client.get("/live").json()["aircraft"]}
+    if address not in reported:
+        pytest.skip(f"{address} no longer live")
+    assert reported[address]["aircraft_type"] == registry_code
+    assert reported[address]["aircraft_type"] != beacon_code
 
 
 def test_opted_out_aircraft_are_hidden_everywhere(client):

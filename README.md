@@ -186,7 +186,25 @@ it just calls `/api/...` relative to wherever it is served from.
 across it, interpolating between fixes, with play/pause, a scrub bar and
 1×–16× speed. Space bar toggles play.
 
-Aircraft are heading-rotated arrows, all one colour, labelled with registration
+### Icons
+
+Aircraft icons live in `web/static/icons/` — the directory nginx serves, so the
+browser can fetch them. Gliders and light aircraft have dedicated shapes;
+everything else gets a generic arrow, because drawing a light aircraft for a
+helicopter or a balloon would be worse than an honest abstract marker.
+
+Use the `-flat` variants. They are a single path filled with `currentColor` and
+carry a dark stroke behind the fill, so they can be tinted per state (white
+normally, amber when selected) while staying legible over both water and
+terrain. The non-flat variants bake in an amber fill and a drop shadow and
+cannot be tinted.
+
+To add one: drop the SVG in, drawn nose-up, and add it to `ICON_SOURCES` and
+`ICON_FOR_TYPE` in `app.js`. Each is rasterised at load in both tints. If one
+fails to load the map falls back to the generic arrow and says so, rather than
+silently drawing nothing.
+
+Aircraft are heading-rotated, all one colour, labelled with registration
 where known, then competition number, then the hex device address. A bare
 address is not an identity, so it is rendered dimmer rather than competing with
 real registrations for attention. Clicking one shows altitude, ground speed,

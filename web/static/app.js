@@ -24,6 +24,36 @@ const AIRCRAFT_COLOUR = "#e6edf3";
 const SELECTED_COLOUR = "#ffd166";
 const TRAIL_COLOUR = "#8b949e";
 
+// The "-flat" variants are single paths filled with currentColor and carrying a
+// dark stroke behind the fill (paint-order="stroke"), which is what keeps them
+// readable over both water and terrain. The non-flat variants bake in an amber
+// fill and a drop shadow, so they cannot be tinted per state - the selected
+// colour would clash with their own.
+const ICON_SOURCES = {
+  glider: "icons/glider-flat.svg",
+  light: "icons/light-aircraft-flat.svg",
+};
+
+// Each icon is registered twice, once per state, because tinting at draw time
+// would need SDF images and SDF discards the outline that makes them legible.
+const ICON_TINTS = [["", AIRCRAFT_COLOUR], ["-selected", SELECTED_COLOUR]];
+
+// Rasterised well above display size: the glider's wingspan is thin and
+// scaling a small bitmap up makes it mush. 128px at pixelRatio 2 gives a
+// 64 CSS px image drawn at roughly 32px, so it stays crisp on retina.
+const ICON_PIXELS = 128;
+
+// OGN aircraft type -> icon. Everything else keeps the generic arrow: drawing a
+// light aircraft for a helicopter or a balloon would be worse than an honest
+// abstract marker.
+const ICON_FOR_TYPE = {
+  1: "glider",       // glider / motor glider
+  2: "light",        // tow plane
+  5: "light",        // drop plane
+  8: "light",        // powered aircraft
+};
+const iconFor = (type) => ICON_FOR_TYPE[type] ?? "generic";
+
 // OGN aircraft type codes. 10 and 14 are unallocated in the specification but
 // do appear in the feed, so they are listed rather than silently unlabelled.
 const AIRCRAFT_TYPES = {
@@ -82,9 +112,9 @@ map.on("error", (e) => {
   }
 });
 
-map.on("load", () => {
+map.on("load", async () => {
   hidePlaceLabels();
-  map.addImage("aircraft", triangleIcon(), { pixelRatio: 2, sdf: true });
+  await loadIcons();
 
   map.addSource("trails", emptySource());
   map.addLayer({
@@ -119,11 +149,14 @@ map.on("load", () => {
     type: "symbol",
     source: "aircraft",
     layout: {
-      "icon-image": "aircraft",
+      // Picks the per-type icon and its state variant in one expression, so
+      // selecting an aircraft is a style change rather than a re-render.
+      "icon-image": ["concat", ["get", "icon"],
+                     ["case", selectedFilter(), "-selected", ""]],
       "icon-rotate": ["get", "track"],
       "icon-rotation-alignment": "map",
       "icon-allow-overlap": true,
-      "icon-size": ["case", selectedFilter(), 1.15, 0.8],
+      "icon-size": ["case", selectedFilter(), 0.68, 0.5],
       "text-field": ["get", "label"],
       "text-font": ["Open Sans Regular", "Noto Sans Regular"],
       "text-size": 11,
@@ -133,7 +166,6 @@ map.on("load", () => {
       "text-optional": true,
     },
     paint: {
-      "icon-color": ["case", selectedFilter(), SELECTED_COLOUR, AIRCRAFT_COLOUR],
       "text-color": ["case", selectedFilter(), SELECTED_COLOUR, "#e6edf3"],
       "text-halo-color": "#0d1117",
       "text-halo-width": 1.5,
@@ -182,22 +214,86 @@ const emptySource = () => ({
 
 const selectedFilter = () => ["==", ["get", "address"], ["literal", ""]];
 
-/** A triangle pointing north, rotated per-feature by heading. */
-function triangleIcon() {
-  const size = 36;
+/** Registers every icon, in both states, before the layer that references them.
+ *
+ * A missing icon-image renders nothing at all, so a failed fetch would silently
+ * blank whole categories of aircraft rather than degrading. Anything that fails
+ * falls back to the generic arrow and says so.
+ */
+async function loadIcons() {
+  for (const [suffix, colour] of ICON_TINTS) {
+    map.addImage(`generic${suffix}`, triangleIcon(colour), { pixelRatio: 2 });
+  }
+
+  for (const [name, url] of Object.entries(ICON_SOURCES)) {
+    try {
+      const response = await fetch(url);
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const svg = await response.text();
+      for (const [suffix, colour] of ICON_TINTS) {
+        map.addImage(`${name}${suffix}`, await rasterise(svg, colour), { pixelRatio: 2 });
+      }
+    } catch (e) {
+      console.warn(`icon "${name}" failed to load`, e);
+      showError(`Aircraft icon "${name}" failed to load; using the default marker.`);
+      for (const [suffix, colour] of ICON_TINTS) {
+        if (!map.hasImage(`${name}${suffix}`)) {
+          map.addImage(`${name}${suffix}`, triangleIcon(colour), { pixelRatio: 2 });
+        }
+      }
+    }
+  }
+}
+
+/** Rasterise an SVG at a fixed size, substituting its currentColor fill.
+ *
+ * The substitution has to happen in the source text: an SVG loaded through an
+ * <img> is an isolated document, so currentColor resolves against its own
+ * `color` property - black - rather than anything on the host page.
+ */
+function rasterise(svgText, colour, size = ICON_PIXELS) {
+  return new Promise((resolve, reject) => {
+    const blob = new Blob([svgText.replaceAll("currentColor", colour)],
+                          { type: "image/svg+xml" });
+    const url = URL.createObjectURL(blob);
+    const image = new Image();
+    image.onload = () => {
+      const canvas = document.createElement("canvas");
+      canvas.width = canvas.height = size;
+      const ctx = canvas.getContext("2d");
+      ctx.drawImage(image, 0, 0, size, size);
+      URL.revokeObjectURL(url);
+      resolve(ctx.getImageData(0, 0, size, size));
+    };
+    image.onerror = (e) => { URL.revokeObjectURL(url); reject(e); };
+    image.src = url;
+  });
+}
+
+/** Generic marker for aircraft types with no dedicated icon.
+ *
+ * Drawn rather than fetched so it is always available, including as the
+ * fallback when an SVG cannot be loaded. Points north; the layer rotates it by
+ * heading, which is the same convention the supplied icons are drawn to.
+ */
+function triangleIcon(colour, size = ICON_PIXELS) {
   const canvas = document.createElement("canvas");
   canvas.width = canvas.height = size;
   const ctx = canvas.getContext("2d");
+  const u = size / 64;
   ctx.beginPath();
-  ctx.moveTo(size / 2, 3);
-  ctx.lineTo(size - 7, size - 5);
-  ctx.lineTo(size / 2, size * 0.72);
-  ctx.lineTo(7, size - 5);
+  ctx.moveTo(32 * u, 14 * u);
+  ctx.lineTo(46 * u, 48 * u);
+  ctx.lineTo(32 * u, 40 * u);
+  ctx.lineTo(18 * u, 48 * u);
   ctx.closePath();
-  // Registered as an SDF image, so only the alpha channel matters - the fill
-  // colour here is irrelevant and icon-color recolours it per feature. Drawn
-  // solid white with no stroke because a stroke would become part of the shape.
-  ctx.fillStyle = "#ffffff";
+  // Same treatment as the supplied icons: a dark outline behind the fill, which
+  // is what keeps a light marker readable over water as well as terrain.
+  ctx.strokeStyle = "#231f0d";
+  ctx.lineWidth = 3.2 * u;
+  ctx.lineJoin = "round";
+  ctx.stroke();
+  ctx.fillStyle = colour;
   ctx.fill();
   return ctx.getImageData(0, 0, size, size);
 }
@@ -439,6 +535,7 @@ function renderAircraft(list) {
         track: a.track ?? 0,
         type: a.type ?? 0,
         source: a.source ?? "Other",
+        icon: iconFor(a.type),
         label: labelFor(a),
         hasIdentity: Boolean(a.registration || a.cn),
       },
@@ -459,8 +556,9 @@ const labelFor = (a) => a.registration || a.cn || a.address;
 function select(address) {
   state.selected = address;
   const filter = ["==", ["get", "address"], ["literal", address ?? ""]];
-  map.setLayoutProperty("aircraft", "icon-size", ["case", filter, 1.15, 0.8]);
-  map.setPaintProperty("aircraft", "icon-color", ["case", filter, SELECTED_COLOUR, AIRCRAFT_COLOUR]);
+  map.setLayoutProperty("aircraft", "icon-size", ["case", filter, 0.68, 0.5]);
+  map.setLayoutProperty("aircraft", "icon-image",
+    ["concat", ["get", "icon"], ["case", filter, "-selected", ""]]);
   map.setPaintProperty("aircraft", "text-color", ["case", filter, SELECTED_COLOUR, "#e6edf3"]);
   map.setPaintProperty("trails", "line-color", ["case", filter, SELECTED_COLOUR, TRAIL_COLOUR]);
   map.setPaintProperty("trails", "line-width", ["case", filter, 3, 1.4]);

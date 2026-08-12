@@ -66,6 +66,24 @@ SOURCE_EXPR = """
     END AS source
 """
 
+# Devices frequently transmit aircraft_type 0, 10 or 14 - codes that are
+# "unknown" or unallocated in the OGN specification, and which in practice carry
+# a mix of gliders, Cessnas and helicopters, so nothing useful can be inferred
+# from them. Where the device is in the registry, the registry's classification
+# is strictly better: of 128 aircraft seen over twelve hours, 8 transmitted a
+# useless code and the registry correctly classified every one of them (Arcus T,
+# Ventus 2cxT, Ventus 3F, JS-1, SF-25, Astir CS, Ka-6) as gliders.
+#
+# Class is not identity, so this applies even to devices that opted out of
+# identification - it says what kind of aircraft, never which one.
+RESOLVED_AIRCRAFT_TYPE = """
+    CASE
+        WHEN d.aircraft_type IS NOT NULL AND d.aircraft_type NOT IN (0, 10, 14)
+            THEN d.aircraft_type
+        ELSE p.aircraft_type
+    END AS aircraft_type
+"""
+
 # Identity is nulled rather than the row dropped when a device opts out of
 # identification: the aircraft is still tracked and still drawn, it is just
 # anonymous.
@@ -113,8 +131,9 @@ LIVE_SQL = f"""
         ORDER BY address, time DESC
     )
     SELECT p.address, p.time, p.latitude, p.longitude, p.altitude, p.track,
-           p.ground_speed, p.climb_rate, p.aircraft_type, p.beacon_type,
+           p.ground_speed, p.climb_rate, p.beacon_type,
            p.receiver_name,
+           {RESOLVED_AIRCRAFT_TYPE},
            {SOURCE_EXPR},
            {IDENTITY_COLUMNS}
     FROM latest p
@@ -173,8 +192,9 @@ PLAYBACK_SQL = f"""
         ) marked
     )
     SELECT p.bucket, p.address, p.time, p.latitude, p.longitude, p.altitude,
-           p.track, p.ground_speed, p.climb_rate, p.aircraft_type,
+           p.track, p.ground_speed, p.climb_rate,
            p.beacon_type, p.flight_seq,
+           {RESOLVED_AIRCRAFT_TYPE},
            {SOURCE_EXPR},
            {IDENTITY_COLUMNS}
     FROM segmented p
@@ -186,7 +206,8 @@ PLAYBACK_SQL = f"""
 
 AIRCRAFT_SQL = f"""
     SELECT p.time, p.latitude, p.longitude, p.altitude, p.track, p.ground_speed,
-           p.climb_rate, p.receiver_name, p.aircraft_type, p.beacon_type,
+           p.climb_rate, p.receiver_name, p.beacon_type,
+           {RESOLVED_AIRCRAFT_TYPE},
            {SOURCE_EXPR},
            {IDENTITY_COLUMNS}
     FROM aircraft_positions p
