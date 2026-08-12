@@ -214,6 +214,7 @@ def playback(
                 "aircraft_model": row["aircraft_model"],
                 "aircraft_type": row["aircraft_type"],
                 "beacon_type": row["beacon_type"],
+                "source": row["source"],
                 "identified": row["identified"],
                 "points": [],
             }

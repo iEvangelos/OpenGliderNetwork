@@ -73,6 +73,20 @@ def test_device_join_is_temporal():
     assert "d.valid_to IS NULL OR p.time < d.valid_to" in joined
 
 
+def test_every_position_query_exposes_a_transmission_source():
+    """beacon_type cannot distinguish ADS-B.
+
+    The parser maps OGADSB, OGADSL and plain APRS all to "unknown", so an
+    ADS-B filter is impossible without deriving the source from dstcall.
+    """
+    for sql in (queries.LIVE_SQL, queries.PLAYBACK_SQL, queries.AIRCRAFT_SQL):
+        assert "AS source" in sql
+    assert "'OGADSB'  THEN 'ADS-B'" in queries.SOURCE_EXPR
+    assert "'OGFLR'   THEN 'FLARM'" in queries.SOURCE_EXPR
+    # Anything unmapped must still be a usable filter option, not NULL.
+    assert "ELSE 'Other'" in queries.SOURCE_EXPR
+
+
 def test_playback_deduplicates_preferring_strongest_signal():
     """1.5 receivers hear the average fix; undeduplicated they stack and jitter."""
     assert "DISTINCT ON (address, time_bucket" in queries.PLAYBACK_SQL
@@ -116,6 +130,38 @@ def test_live_returns_one_row_per_aircraft(client):
     addresses = [a["address"] for a in body["aircraft"]]
     assert len(addresses) == len(set(addresses)), "an aircraft appeared twice"
     assert body["count"] == len(addresses)
+
+
+def test_live_reports_a_source_for_every_aircraft(client):
+    body = client.get("/live").json()
+    if not body["aircraft"]:
+        pytest.skip("nothing currently airborne")
+    for a in body["aircraft"]:
+        assert a["source"], f"{a['address']} has no source"
+
+
+def test_source_carries_information_beacon_type_does_not(client):
+    """The whole reason source exists.
+
+    The parser collapses OGADSB, OGADSL and plain APRS into beacon_type
+    'unknown', so filtering on beacon_type cannot separate ADS-B from anything
+    else that landed in the same bucket. This asserts the derived source
+    actually splits that bucket rather than mirroring it.
+    """
+    aircraft = client.get("/live").json()["aircraft"]
+    unknown = [a for a in aircraft if a["beacon_type"] == "unknown"]
+    if not unknown:
+        pytest.skip("nothing with beacon_type 'unknown' currently airborne")
+
+    sources = {a["source"] for a in unknown}
+    assert "unknown" not in sources, "source must not just echo beacon_type"
+    assert sources <= {"ADS-B", "ADS-L", "APRS", "Other"}, (
+        f"beacon_type 'unknown' resolved to unexpected sources: {sources}"
+    )
+    # Every one of them must have been given a concrete label; 'Other' is the
+    # catch-all and would mean the dstcall mapping has a gap.
+    unmapped = [a["address"] for a in unknown if a["source"] == "Other"]
+    assert not unmapped, f"dstcall mapping has a gap for: {unmapped[:5]}"
 
 
 def test_opted_out_aircraft_are_hidden_everywhere(client):

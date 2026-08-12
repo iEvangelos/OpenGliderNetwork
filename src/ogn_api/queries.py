@@ -36,6 +36,36 @@ DDB_JOIN = """
           AND (d.valid_to IS NULL OR p.time < d.valid_to)
 """
 
+# beacon_type cannot distinguish ADS-B: the parser maps OGADSB, OGADSL and plain
+# APRS all to 'unknown', which in a recent six-hour window was 634, 7 and 58
+# aircraft lumped together. dstcall is the only field that separates them, so
+# the transmission source is derived here rather than leaving the frontend to
+# reimplement the mapping.
+SOURCE_EXPR = """
+    CASE p.dstcall
+        WHEN 'OGADSB'  THEN 'ADS-B'
+        WHEN 'OGADSL'  THEN 'ADS-L'
+        WHEN 'APRS'    THEN 'APRS'
+        WHEN 'OGFLR'   THEN 'FLARM'
+        WHEN 'OGFLR6'  THEN 'FLARM'
+        WHEN 'OGFLR7'  THEN 'FLARM'
+        WHEN 'OGPAW'   THEN 'PilotAware'
+        WHEN 'OGNSKY'  THEN 'SafeSky'
+        WHEN 'OGNFNT'  THEN 'FANET'
+        WHEN 'OGNTRK'  THEN 'OGN tracker'
+        WHEN 'OGNAVI'  THEN 'Naviter'
+        WHEN 'OGFLYM'  THEN 'FlyMaster'
+        WHEN 'OGCAPT'  THEN 'Capturs'
+        WHEN 'OGLT24'  THEN 'LT24'
+        WHEN 'OGNMTK'  THEN 'MicroTrak'
+        WHEN 'OGSKYL'  THEN 'Skylines'
+        WHEN 'OGSPID'  THEN 'Spider'
+        WHEN 'OGSPOT'  THEN 'SPOT'
+        WHEN 'OGNINRE' THEN 'InReach'
+        ELSE 'Other'
+    END AS source
+"""
+
 # Identity is nulled rather than the row dropped when a device opts out of
 # identification: the aircraft is still tracked and still drawn, it is just
 # anonymous.
@@ -75,7 +105,7 @@ LIVE_SQL = f"""
         SELECT DISTINCT ON (address)
                address, time, received_at, latitude, longitude, altitude,
                track, ground_speed, climb_rate, aircraft_type, beacon_type,
-               receiver_name, no_tracking, stealth
+               dstcall, receiver_name, no_tracking, stealth
         FROM aircraft_positions
         WHERE time > now() - %(window)s::interval
           AND address IS NOT NULL
@@ -85,6 +115,7 @@ LIVE_SQL = f"""
     SELECT p.address, p.time, p.latitude, p.longitude, p.altitude, p.track,
            p.ground_speed, p.climb_rate, p.aircraft_type, p.beacon_type,
            p.receiver_name,
+           {SOURCE_EXPR},
            {IDENTITY_COLUMNS}
     FROM latest p
     {DDB_JOIN}
@@ -112,7 +143,7 @@ PLAYBACK_SQL = f"""
         SELECT DISTINCT ON (address, time_bucket(%(resolution)s::interval, time))
                time_bucket(%(resolution)s::interval, time) AS bucket,
                address, time, latitude, longitude, altitude, track,
-               ground_speed, climb_rate, aircraft_type, beacon_type,
+               ground_speed, climb_rate, aircraft_type, beacon_type, dstcall,
                no_tracking, stealth
         FROM aircraft_positions p
         WHERE time >= %(start)s AND time < %(end)s
@@ -144,6 +175,7 @@ PLAYBACK_SQL = f"""
     SELECT p.bucket, p.address, p.time, p.latitude, p.longitude, p.altitude,
            p.track, p.ground_speed, p.climb_rate, p.aircraft_type,
            p.beacon_type, p.flight_seq,
+           {SOURCE_EXPR},
            {IDENTITY_COLUMNS}
     FROM segmented p
     {DDB_JOIN}
@@ -155,6 +187,7 @@ PLAYBACK_SQL = f"""
 AIRCRAFT_SQL = f"""
     SELECT p.time, p.latitude, p.longitude, p.altitude, p.track, p.ground_speed,
            p.climb_rate, p.receiver_name, p.aircraft_type, p.beacon_type,
+           {SOURCE_EXPR},
            {IDENTITY_COLUMNS}
     FROM aircraft_positions p
     {DDB_JOIN}

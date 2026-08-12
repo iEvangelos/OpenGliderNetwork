@@ -186,11 +186,35 @@ it just calls `/api/...` relative to wherever it is served from.
 across it, interpolating between fixes, with play/pause, a scrub bar and
 1×–16× speed. Space bar toggles play.
 
-Aircraft are drawn as heading-rotated arrows coloured by altitude, labelled with
-competition number, registration or hex address in that order of preference.
-Clicking one shows altitude, ground speed, heading, climb rate, type and the
-identity it held at that moment. Ground stations are circles, green when heard
-recently. Trails show the last five minutes.
+Aircraft are heading-rotated arrows, all one colour, labelled with registration
+where known, then competition number, then the hex device address. A bare
+address is not an identity, so it is rendered dimmer rather than competing with
+real registrations for attention. Clicking one shows altitude, ground speed,
+heading, climb rate, type and the identity it held at that moment. Ground
+stations are circles, green when heard recently. Trails show the last five
+minutes.
+
+Settlement and POI names are hidden from the basemap so labels do not compete
+with traffic; country and coastline detail stays for orientation.
+
+### Filters
+
+Two filters, both applied as map layer expressions so toggling one costs a
+repaint rather than a re-render:
+
+- **Aircraft type** — the OGN type codes: glider, tow plane, powered, jet and
+  so on.
+- **Source** — how the position was transmitted: FLARM, ADS-B, ADS-L,
+  PilotAware, SafeSky, FANET and the rest.
+
+Each panel shows a live count per option against the current data, so it is
+clear what hiding one would cost. Filters apply to trails as well, or a hidden
+aircraft would leave its trail drawn behind it.
+
+Source is derived by the API from `dstcall`, not from `beacon_type`. The parser
+collapses ADS-B, ADS-L and plain APRS all into `beacon_type = 'unknown'` — in a
+measured six-hour window that was 634, 7 and 58 aircraft lumped together — so
+filtering on `beacon_type` could not isolate ADS-B at all.
 
 Loading a whole range into the browser is only affordable because the server
 buckets it — see the API section. A 20-hour range returns fewer points than a

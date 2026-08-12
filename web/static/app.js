@@ -19,13 +19,28 @@ const LIVE_POLL_MS = 3000;
 const TRAIL_MS = 5 * 60 * 1000;      // how much history to draw behind an aircraft
 const FIT_PADDING = 60;
 
-// OGN aircraft type codes.
+// One colour for every aircraft; altitude is in the details panel instead.
+const AIRCRAFT_COLOUR = "#e6edf3";
+const SELECTED_COLOUR = "#ffd166";
+const TRAIL_COLOUR = "#8b949e";
+
+// OGN aircraft type codes. 10 and 14 are unallocated in the specification but
+// do appear in the feed, so they are listed rather than silently unlabelled.
 const AIRCRAFT_TYPES = {
   0: "Unknown", 1: "Glider", 2: "Tow plane", 3: "Helicopter", 4: "Parachute",
   5: "Drop plane", 6: "Hang glider", 7: "Paraglider", 8: "Powered aircraft",
-  9: "Jet", 10: "UFO", 11: "Balloon", 12: "Airship", 13: "UAV",
-  15: "Static object",
+  9: "Jet / turboprop", 10: "Reserved (10)", 11: "Balloon", 12: "Airship",
+  13: "UAV", 14: "Reserved (14)", 15: "Static object",
 };
+
+// Transmission sources, as derived by the API from dstcall. beacon_type cannot
+// be used here: the parser collapses ADS-B, ADS-L and plain APRS all into
+// "unknown", which would make an ADS-B filter impossible.
+const SOURCES = [
+  "FLARM", "ADS-B", "ADS-L", "APRS", "PilotAware", "SafeSky", "FANET",
+  "OGN tracker", "Naviter", "FlyMaster", "Capturs", "LT24", "MicroTrak",
+  "Skylines", "Spider", "SPOT", "InReach", "Other",
+];
 
 const state = {
   mode: "live",
@@ -37,6 +52,11 @@ const state = {
   selected: null,           // address
   lastFrame: 0,
   fitted: false,
+  // Empty set means "no restriction". Storing exclusions rather than
+  // inclusions means a source that appears for the first time is visible by
+  // default instead of silently hidden.
+  hiddenTypes: new Set(),
+  hiddenSources: new Set(),
 };
 
 const $ = (id) => document.getElementById(id);
@@ -63,6 +83,7 @@ map.on("error", (e) => {
 });
 
 map.on("load", () => {
+  hidePlaceLabels();
   map.addImage("aircraft", triangleIcon(), { pixelRatio: 2, sdf: true });
 
   map.addSource("trails", emptySource());
@@ -72,9 +93,9 @@ map.on("load", () => {
     source: "trails",
     layout: { "line-cap": "round", "line-join": "round" },
     paint: {
-      "line-color": altitudeColour(),
+      "line-color": ["case", selectedFilter(), SELECTED_COLOUR, TRAIL_COLOUR],
       "line-width": ["case", selectedFilter(), 3, 1.4],
-      "line-opacity": ["case", selectedFilter(), 0.95, 0.45],
+      "line-opacity": ["case", selectedFilter(), 0.95, 0.4],
     },
   });
 
@@ -112,10 +133,13 @@ map.on("load", () => {
       "text-optional": true,
     },
     paint: {
-      "icon-color": altitudeColour(),
-      "text-color": "#e6edf3",
+      "icon-color": ["case", selectedFilter(), SELECTED_COLOUR, AIRCRAFT_COLOUR],
+      "text-color": ["case", selectedFilter(), SELECTED_COLOUR, "#e6edf3"],
       "text-halo-color": "#0d1117",
       "text-halo-width": 1.5,
+      // A bare hex address is not an identity, so it is de-emphasised rather
+      // than competing with real registrations for attention.
+      "text-opacity": ["case", ["get", "hasIdentity"], 1, 0.45],
     },
   });
 
@@ -141,6 +165,9 @@ map.on("load", () => {
 
   // Must come after the sources exist. Called before load, setData was a no-op
   // on an undefined source and the stations silently never appeared.
+  buildFilterPanels();
+  applyFilters();
+
   refreshReceivers();
   setInterval(refreshReceivers, 60000);
 
@@ -152,13 +179,6 @@ const emptySource = () => ({
   type: "geojson",
   data: { type: "FeatureCollection", features: [] },
 });
-
-// Altitude ramp, shared by aircraft and trails so a climb reads the same way in
-// both. Metres.
-const altitudeColour = () => [
-  "interpolate", ["linear"], ["coalesce", ["get", "alt"], 0],
-  0, "#3fb1ff", 500, "#4ce0b3", 1500, "#ffd166", 3000, "#ff8c42", 5000, "#ff5c7a",
-];
 
 const selectedFilter = () => ["==", ["get", "address"], ["literal", ""]];
 
@@ -251,7 +271,7 @@ const toStateFromLive = (a) => ({
   track: a.track, speed: a.ground_speed, climb: a.climb_rate,
   registration: a.registration, cn: a.competition_number,
   model: a.aircraft_model, identified: a.identified,
-  type: a.aircraft_type, time: a.time,
+  type: a.aircraft_type, source: a.source, time: a.time,
 });
 
 /* -------------------------------------------------------------- playback -- */
@@ -353,7 +373,7 @@ function renderPlaybackFrame() {
       track: at.track, speed: at.speed, climb: at.climb,
       registration: track.registration, cn: track.competition_number,
       model: track.aircraft_model, identified: track.identified,
-      type: track.aircraft_type,
+      type: track.aircraft_type, source: track.source,
       time: new Date(state.clock).toISOString(),
     });
 
@@ -369,7 +389,10 @@ function renderPlaybackFrame() {
         trails.push({
           type: "Feature",
           geometry: { type: "LineString", coordinates: coords },
-          properties: { address: track.address, alt: at.alt },
+          properties: {
+            address: track.address, alt: at.alt,
+            type: track.aircraft_type ?? 0, source: track.source ?? "Other",
+          },
         });
       }
     }
@@ -403,6 +426,8 @@ function tick(now) {
 /* -------------------------------------------------------------- renderer -- */
 
 function renderAircraft(list) {
+  state.rendered = list;
+  updateFilterCounts();
   map.getSource("aircraft")?.setData({
     type: "FeatureCollection",
     features: list.map((a) => ({
@@ -412,7 +437,10 @@ function renderAircraft(list) {
         address: a.address,
         alt: a.alt ?? 0,
         track: a.track ?? 0,
+        type: a.type ?? 0,
+        source: a.source ?? "Other",
         label: labelFor(a),
+        hasIdentity: Boolean(a.registration || a.cn),
       },
     })),
   });
@@ -422,14 +450,21 @@ function renderAircraft(list) {
   }
 }
 
-const labelFor = (a) => a.cn || a.registration || a.address;
+// Registration first: it is the identity most people recognise. Competition
+// number is a fallback for gliders that have one but no registration on file,
+// and the hex device address is the last resort - rendered dimmer, since it is
+// an identifier rather than an identity.
+const labelFor = (a) => a.registration || a.cn || a.address;
 
 function select(address) {
   state.selected = address;
   const filter = ["==", ["get", "address"], ["literal", address ?? ""]];
   map.setLayoutProperty("aircraft", "icon-size", ["case", filter, 1.15, 0.8]);
+  map.setPaintProperty("aircraft", "icon-color", ["case", filter, SELECTED_COLOUR, AIRCRAFT_COLOUR]);
+  map.setPaintProperty("aircraft", "text-color", ["case", filter, SELECTED_COLOUR, "#e6edf3"]);
+  map.setPaintProperty("trails", "line-color", ["case", filter, SELECTED_COLOUR, TRAIL_COLOUR]);
   map.setPaintProperty("trails", "line-width", ["case", filter, 3, 1.4]);
-  map.setPaintProperty("trails", "line-opacity", ["case", filter, 0.95, 0.45]);
+  map.setPaintProperty("trails", "line-opacity", ["case", filter, 0.95, 0.4]);
 
   if (!address) return $("details").setAttribute("hidden", "");
   const source = state.mode === "live"
@@ -447,7 +482,8 @@ function currentPlaybackStates() {
       address: track.address, ...at,
       registration: track.registration, cn: track.competition_number,
       model: track.aircraft_model, identified: track.identified,
-      type: track.aircraft_type, time: new Date(state.clock).toISOString(),
+      type: track.aircraft_type, source: track.source,
+      time: new Date(state.clock).toISOString(),
     }] : [];
   });
 }
@@ -479,6 +515,115 @@ function maybeFit(points) {
   if (!bounds.isEmpty()) {
     map.fitBounds(bounds, { padding: FIT_PADDING, maxZoom: 11, duration: 600 });
     state.fitted = true;
+  }
+}
+
+/* --------------------------------------------------------------- filters -- */
+
+/** Hide settlement and POI names from the basemap.
+ *
+ * Matched by source-layer rather than by a list of layer ids, so a basemap
+ * style update that renames or splits its label layers does not quietly bring
+ * the town names back. Country, state and continent labels are kept - they give
+ * orientation at low zoom without cluttering the airspace.
+ */
+function hidePlaceLabels() {
+  const keep = /country|state|continent/;
+  for (const layer of map.getStyle().layers) {
+    if (layer.type !== "symbol") continue;
+    const sourceLayer = layer["source-layer"];
+    const isSettlement = sourceLayer === "place" && !keep.test(layer.id);
+    if (isSettlement || sourceLayer === "poi" || sourceLayer === "housenumber") {
+      map.setLayoutProperty(layer.id, "visibility", "none");
+    }
+  }
+}
+
+function buildFilterPanels() {
+  const types = Object.entries(AIRCRAFT_TYPES).map(([code, name]) => [Number(code), name]);
+  fillPanel($("options-type"), types, state.hiddenTypes, "type");
+  fillPanel($("options-source"), SOURCES.map((s) => [s, s]), state.hiddenSources, "source");
+}
+
+function fillPanel(container, entries, hidden, kind) {
+  container.innerHTML = "";
+  for (const [value, name] of entries) {
+    const label = document.createElement("label");
+    label.dataset.value = String(value);
+    const box = document.createElement("input");
+    box.type = "checkbox";
+    // Browsers restore checkbox state across a reload and fire change events
+    // doing so, which this handler would read as a deliberate user action -
+    // leaving filters applied that the page never showed being set. Opting out
+    // makes a reload start from a known state.
+    box.autocomplete = "off";
+    box.checked = !hidden.has(value);
+    box.onchange = () => {
+      if (box.checked) hidden.delete(value); else hidden.add(value);
+      applyFilters();
+    };
+    const count = document.createElement("span");
+    count.className = "n";
+    label.append(box, document.createTextNode(name), count);
+    container.appendChild(label);
+  }
+}
+
+/** Filters run as MapLibre layer expressions rather than by rebuilding the
+ *  feature list, so toggling one costs a repaint and not a re-render of every
+ *  track. Applied to trails as well, or a hidden aircraft would leave its trail
+ *  drawn behind it. */
+function applyFilters() {
+  const clauses = ["all"];
+  if (state.hiddenTypes.size) {
+    clauses.push(["!", ["in", ["get", "type"], ["literal", [...state.hiddenTypes]]]]);
+  }
+  if (state.hiddenSources.size) {
+    clauses.push(["!", ["in", ["get", "source"], ["literal", [...state.hiddenSources]]]]);
+  }
+  const expression = clauses.length > 1 ? clauses : null;
+  for (const layer of ["aircraft", "trails"]) {
+    if (map.getLayer(layer)) map.setFilter(layer, expression);
+  }
+  updateFilterBadges();
+  updateFilterCounts();
+}
+
+function updateFilterBadges() {
+  for (const [kind, hidden] of [["type", state.hiddenTypes], ["source", state.hiddenSources]]) {
+    const button = $(`btn-${kind}`);
+    button.classList.toggle("filtered", hidden.size > 0);
+    $(`badge-${kind}`).textContent = hidden.size ? `${hidden.size} hidden` : "";
+  }
+}
+
+/** Counts come from the unfiltered data, so the panel shows what hiding an
+ *  option would actually cost rather than always reading zero once hidden. */
+function updateFilterCounts() {
+  const list = state.rendered ?? [];
+  const byType = new Map(), bySource = new Map();
+  for (const a of list) {
+    const t = a.type ?? 0, src = a.source ?? "Other";
+    byType.set(t, (byType.get(t) ?? 0) + 1);
+    bySource.set(src, (bySource.get(src) ?? 0) + 1);
+  }
+  paintCounts($("options-type"), byType, (v) => Number(v));
+  paintCounts($("options-source"), bySource, (v) => v);
+}
+
+function paintCounts(container, counts, cast) {
+  for (const label of container.querySelectorAll("label")) {
+    const n = counts.get(cast(label.dataset.value)) ?? 0;
+    label.querySelector(".n").textContent = n || "";
+    label.classList.toggle("empty", n === 0);
+  }
+}
+
+function togglePanel(kind) {
+  for (const other of ["type", "source"]) {
+    const panel = $(`panel-${other}`);
+    if (other === kind) panel.toggleAttribute("hidden");
+    else panel.setAttribute("hidden", "");
   }
 }
 
@@ -521,6 +666,28 @@ function setPresetRange(hours) {
   const iso = (d) => d.toISOString().slice(0, 16);
   $("to").value = iso(now);
   $("from").value = iso(new Date(now.getTime() - hours * 3600 * 1000));
+}
+
+$("btn-type").onclick = (e) => { e.stopPropagation(); togglePanel("type"); };
+$("btn-source").onclick = (e) => { e.stopPropagation(); togglePanel("source"); };
+for (const panel of document.querySelectorAll(".filter-panel")) {
+  panel.onclick = (e) => e.stopPropagation();
+}
+document.addEventListener("click", () => {
+  for (const panel of document.querySelectorAll(".filter-panel")) panel.setAttribute("hidden", "");
+});
+for (const button of document.querySelectorAll("[data-all], [data-none]")) {
+  button.onclick = () => {
+    const kind = button.dataset.all ?? button.dataset.none;
+    const hidden = kind === "type" ? state.hiddenTypes : state.hiddenSources;
+    hidden.clear();
+    if (button.dataset.none) {
+      const values = kind === "type" ? Object.keys(AIRCRAFT_TYPES).map(Number) : SOURCES;
+      for (const v of values) hidden.add(v);
+    }
+    buildFilterPanels();
+    applyFilters();
+  };
 }
 
 $("mode-live").onclick = () => setMode("live");
