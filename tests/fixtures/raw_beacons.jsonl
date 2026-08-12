@@ -1,0 +1,17 @@
+{"label": "flarm_full", "raw": "ICA406F2F>OGFLR,qAS,LASHAM:/105152h5111.24N/00101.43W'251/001/A=000633 !W88! id05406F2F -019fpm +0.0rot 10.2dB -6.9kHz gps1x2 s7.43 h43 rDF0309"}
+{"label": "flarm_basic", "raw": "FLRDDDD77>OGFLR,qAS,Sptfire:/105152h5054.89N/00047.49W'327/047/A=003308 !W46! id06DDDD77 +455fpm -4.1rot 13.5dB -2.5kHz gps2x3"}
+{"label": "adsb_flightlevel", "raw": "ICAA952AE>OGADSB,qAS,AVX1222:/105154h5117.56N/00100.49E^099/400/A=013773 !W35! id25A952AE +2624fpm FL131.96 A3:N70EW Sq6373"}
+{"label": "receiver", "raw": "PWBooker>OGNSDR,TCPIP*,qAC,GLIDERN2:/105025h5136.60NI00048.48W&/A=000492"}
+{"label": "receiver_comment", "raw": "AVX949>OGNSDR,TCPIP*,qAC,GLIDERN3:/105158h5152.25NI00032.82W&/A=000473 AVIONIX ENGINEERING ADS-B/OGN receiver"}
+{"label": "fanet", "raw": "FNT631C45>OGNFNT,qAS,OxfBarton:/105153h5145.98N/00111.44W'023/000/A=000102 !W68! id37631C45 -688fpm +0.0rot FNT17 sF1 cr1 8.2dB +3.2kHz"}
+{"label": "pilot_aware", "raw": "PAW40774C>OGPAW,qAS,21YBR:/105152h5203.96N/00114.54W'035/053/A=002048 !W44! id0540774C 15.5dB -1.7kHz"}
+{"label": "tracker", "raw": "OGN631C45>OGNTRK,qAS,OxfBarton:/105154h5145.98N/00111.44W'022/001/A=000108 !W58! id37631C45 +040fpm +0.0rot 0mAGL 44.0dB +3.0kHz gps49x63"}
+{"label": "naviter", "raw": "NAVFD0604>OGNAVI,qAS,NAVITER3:/105153h5138.71N/00029.30W'000/000/A=000289 !W45! id0440FD0604 +000fpm +0.0rot"}
+{"label": "status_full", "raw": "AVX949>OGNSDR,TCPIP*,qAC,GLIDERN3:>105158h v0.3.3.arm64 CPU:8.8 RAM:227.8/1031.9MB NTP:0.0ms/+3.1ppm +76.3C EGM96:+47m 21/21Acfts[1h] Lat:2.1s RF:+0+0.0ppm/+4.38dB/+11.3dB@10km[238622]/+25.0dB@10km[115/229]"}
+{"label": "status_minimal", "raw": "PWBooker>APRS,TCPIP*,qAC,GLIDERN2:>105154h v20260707 OGN-R/PilotAware"}
+{"label": "error_count", "raw": "ICA403BF5>OGFLR,qAS,UKGRL2:/105152h5205.44N\\00040.47W^121/128/A=003386 !W54! id21403BF5 +040fpm +0.0rot 5.0dB 1e -2.8kHz gps7x5"}
+{"label": "signal_power", "raw": "ICA40829B>OGFLR,qAS,EGBT:/105153h5200.30N\\00109.12W^245/144/A=005430 !W25! id2140829B +020fpm +0.0rot 8.2dB +2.1kHz gps2x4 -6.7dBm"}
+{"label": "weather_station", "raw": "LFMX>OGNSDR,TCPIP*,qAC,GLIDERN2:/234502h4353.90N/00506.22E_175/002g005t059r000p000h93b10201"}
+{"label": "malformed_empty_payload", "raw": "FLRDDDD77>OGFLR,qAS,Sptfire:"}
+{"label": "malformed_garbage", "raw": "this is not an aprs packet"}
+{"label": "server_banner", "raw": "# aprsc 2.1.19-g730c5c0 10 Aug 2026 10:51:52 GMT GLIDERN1 37.187.40.234:14580"}
