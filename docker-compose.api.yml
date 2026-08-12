@@ -1,0 +1,52 @@
+# The map application stack, deliberately separate from capture.
+#
+#   docker compose -f docker-compose.api.yml -p ogn-app up -d --build
+#
+# A distinct compose project so it redeploys on its own schedule without
+# touching a capture process that is meant to run for months. It joins the
+# capture stack's network by name to reach the database; if it later moves to
+# its own host, only the connection settings change.
+#
+# It holds the read-only role. Nothing web-facing should have an account that
+# can drop a hypertable holding months of capture.
+
+services:
+  api:
+    build:
+      context: .
+      target: api
+    image: ogn-api:latest
+    container_name: ogn-api
+    environment:
+      POSTGRES_HOST: db
+      POSTGRES_PORT: 5432
+      POSTGRES_DB: ${POSTGRES_DB}
+      OGN_API_DB_USER: ${OGN_API_DB_USER:-ogn_readonly}
+      # No default. A missing password must fail at startup rather than let the
+      # API quietly fall back to an account with write access.
+      OGN_API_DB_PASSWORD: ${OGN_API_DB_PASSWORD:?set this in .env - see README}
+    ports:
+      # Loopback by default. Put a reverse proxy in front for anything beyond
+      # local access, rather than publishing this directly.
+      - "127.0.0.1:${OGN_API_PORT:-8000}:8000"
+    depends_on: []
+    restart: unless-stopped
+    healthcheck:
+      # /health reports the age of the newest beacon, so this also goes red if
+      # the API is up but the database behind it has gone away.
+      test: ["CMD-SHELL", "python -c \"import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=5).status == 200 else 1)\""]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+    logging:
+      driver: json-file
+      options: { max-size: "50m", max-file: "5" }
+
+networks:
+  # Created by the capture stack. external means this project attaches to it
+  # rather than trying to own it, so bringing the app down never disturbs
+  # capture's networking.
+  default:
+    name: ogn-net
+    external: true

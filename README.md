@@ -129,6 +129,44 @@ Rates are computed over time actually spent listening, derived from gaps between
 beacons — so a stopped and restarted ingester is reported as multiple sessions
 rather than being averaged into a misleadingly low rate.
 
+## Map API
+
+A separate compose project, so it redeploys without touching a capture process
+meant to run for months:
+
+```bash
+docker compose -f docker-compose.api.yml -p ogn-app up -d --build
+```
+
+Set `OGN_API_DB_PASSWORD` in `.env` first, matching the password given to
+`ogn_readonly` above. There is deliberately no fallback to the owner account —
+a missing password fails at startup rather than connecting with write access.
+
+Interactive documentation is at `http://127.0.0.1:8000/docs`.
+
+| Endpoint | Purpose |
+|---|---|
+| `GET /health` | Liveness, plus the age of the newest beacon — a stalled ingester shows up here rather than as a mysteriously empty map. |
+| `GET /live` | Latest position of every aircraft heard in the last two minutes. |
+| `GET /receivers` | Ground stations with an `online` flag. |
+| `GET /playback?from=&to=&bbox=` | Aircraft tracks over a range, split into flights. |
+| `GET /aircraft/{address}` | Recent history for one device, with the identity it held at the time. |
+
+**Resolution is chosen by the server, not the caller.** A peak hour holds around
+189,000 distinct fixes; unbucketed that is roughly 19 MB of JSON for one hour and
+millions of points for twelve. Longer ranges get coarser buckets, so the payload
+stays bounded however much is asked for — a 20-hour range returns *fewer* points
+than a 10-minute one. Pass `resolution_seconds` to override. If a response is
+ever clipped, `truncated: true` says so; it is never silently shortened.
+
+Responses are gzipped, which takes a four-hour playback from 931 KB to 146 KB.
+
+**Privacy is enforced here**, not at ingest, so the policy stays adjustable and a
+device that changes its mind is respected retroactively. Aircraft with the
+beacon `no-tracking` or `stealth` flags, or marked untracked in the device
+registry, are absent from every endpoint. Aircraft that opted out of
+identification are still drawn, but anonymously.
+
 ## Configuration
 
 | Variable | Default | Purpose |
@@ -142,6 +180,12 @@ rather than being averaged into a misleadingly low rate.
 | `OGN_LOG_LEVEL` | `INFO` | `DEBUG` logs every beacon — for troubleshooting only. |
 | `OGN_HEARTBEAT_FILE` | unset | Liveness file, touched while position beacons arrive. Unset disables it. Compose sets it for the ingester. |
 | `OGN_HEARTBEAT_INTERVAL` | `30` | Seconds between touches. |
+| `OGN_API_DB_USER` | `ogn_readonly` | Role the API connects as. |
+| `OGN_API_DB_PASSWORD` | — | Required by the API, no default and no fallback. |
+| `OGN_API_PORT` | `8000` | Host port for the API, bound to loopback. |
+| `OGN_LIVE_WINDOW_SECONDS` | `120` | How recently an aircraft must have been heard to count as live. |
+| `OGN_FLIGHT_GAP_MINUTES` | `10` | Silence after which a track is treated as a new flight. |
+| `OGN_MAX_PLAYBACK_DAYS` | `7` | Longest range `/playback` will accept. |
 
 ## Liveness
 

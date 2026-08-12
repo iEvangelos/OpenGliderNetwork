@@ -1,8 +1,14 @@
-# Image for the capture-side commands: ogn-migrate, ogn-livefeedlisten,
-# ogn-ddb-sync, ogn-stats, ogn-measure-storage. One image, different entrypoints
-# per compose service, so they cannot drift apart.
+# Two build targets from one base:
+#
+#   --target capture  ogn-migrate, ogn-livefeedlisten, ogn-ddb-sync, ogn-stats
+#   --target api      the read-only HTTP API
+#
+# Shared base so the dependency install is defined once, but the capture image
+# does not ship a web framework it never runs, and the API image does not ship
+# the ingester. They are separate deployments on purpose - the map application
+# is expected to change far more often than capture.
 
-FROM ghcr.io/astral-sh/uv:python3.13-bookworm-slim
+FROM ghcr.io/astral-sh/uv:python3.13-bookworm-slim AS base
 
 # UV_COMPILE_BYTECODE trades a slower build for faster process start; the
 # ingester is long-lived so this barely matters, but the one-shot migrate and
@@ -45,9 +51,20 @@ ENV PATH="/app/.venv/bin:$PATH" \
     # image keeps working regardless of how the project is installed.
     OGN_MIGRATIONS_DIR=/app/db/migrations
 
-# Nothing here needs root, and the ingester holds a long-lived socket to the
-# public internet.
+# Nothing here needs root, and both processes hold sockets open to the network.
 RUN useradd --create-home --uid 10001 ogn && chown -R ogn:ogn /app
 USER ogn
 
+
+FROM base AS capture
 CMD ["ogn-livefeedlisten"]
+
+
+FROM base AS api
+USER root
+RUN uv sync --frozen --no-dev --extra api && chown -R ogn:ogn /app
+USER ogn
+EXPOSE 8000
+# One worker by default. The queries are short and the pool is shared per
+# process, so scale with replicas rather than workers if it ever needs it.
+CMD ["uvicorn", "ogn_api.main:app", "--host", "0.0.0.0", "--port", "8000"]

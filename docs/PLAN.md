@@ -159,7 +159,36 @@ sync. All verified running end to end.
   and INSERT, DELETE and CREATE are all denied.
 - ✅ APRS filter already config-driven from Phase 0.
 
-## Phase 3 — API
+## Phase 3 — API ✅ COMPLETE
+
+Built and verified against real captured data. Deployed as its own compose
+project (`docker compose -f docker-compose.api.yml -p ogn-app`), joining the
+capture network by name.
+
+**`/live` needs no current-state table.** The plan called for a `live_aircraft`
+table maintained by the ingester. Measurement made that unnecessary: `DISTINCT
+ON (address)` over the `(address, time DESC)` index lets TimescaleDB use a
+SkipScan, jumping straight to the newest row per aircraft — 156 aircraft in
+**1.1 ms**, 157 index searches, no sequential scan. Cost tracks aircraft count,
+not table size, so an extra write per beacon would have bought nothing.
+
+Measured behaviour of the adaptive resolution ladder:
+
+| Range | Buckets | Tracks | Points | Time |
+|---|---|---|---|---|
+| 10 min | 1s | 180 | 23,535 | 156 ms |
+| 45 min | 5s | 217 | 10,078 | 74 ms |
+| 4 hours | 15s | 302 | 4,412 | 48 ms |
+| 20 hours | 60s | 301 | 1,566 | 36 ms |
+
+The longer range returns *fewer* points — which is the whole point. Gzip takes a
+four-hour response from 931 KB to 146 KB.
+
+Privacy filtering is verified against a real opted-out aircraft: address
+`631C45` has 104 stored positions and appears in none of `/live`, `/playback` or
+`/aircraft/{address}`, while 410 other tracks return normally.
+
+### Original design notes
 
 FastAPI, read-only, owns all SQL.
 

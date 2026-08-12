@@ -10,7 +10,9 @@
 # major rather than pinning one exact build.
 
 x-app: &app
-  build: .
+  build:
+    context: .
+    target: capture
   image: ogn-utilities:latest
   env_file: [.env]
   environment: &app-env
@@ -120,3 +122,10 @@ services:
 
 volumes:
   ogn-data:
+
+networks:
+  # Named explicitly. The app stack joins this as an external network, and the
+  # default name would otherwise be derived from the directory, silently
+  # breaking if the checkout is renamed.
+  default:
+    name: ogn-net
