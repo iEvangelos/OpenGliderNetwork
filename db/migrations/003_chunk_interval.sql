@@ -1,0 +1,31 @@
+-- 003_chunk_interval.sql
+--
+-- Reduce the hypertable chunk interval from the 7-day default to 1 day.
+--
+-- Measured from a 22h44m capture: 1,876,722 beacons/day at 511 bytes/row. A
+-- 7-day chunk therefore holds roughly 13 million rows and 6.7 GB, which is too
+-- large on two counts:
+--
+--   - TimescaleDB works best when the chunks being actively written to fit
+--     comfortably in memory. A 6.7 GB working set does not, on any machine this
+--     is likely to run on.
+--   - Compression applies per chunk, and only once a chunk is entirely older
+--     than the policy threshold. With 7-day chunks the newest data waits up to
+--     14 days to compress.
+--
+-- One day gives ~1.9M rows and ~900 MB per chunk. If the capture box is
+-- memory-constrained, 12 hours would also be reasonable; this is a one-line
+-- change in a new migration.
+--
+-- This affects only chunks created from now on. Existing chunks keep the
+-- interval they were created with, which is correct - rewriting them would mean
+-- copying the whole table for no benefit.
+
+SELECT set_chunk_time_interval('aircraft_positions', INTERVAL '1 day');
+
+-- The compression policy stays at 7 days for now, deliberately. Compressing
+-- sooner would be reasonable - beacons arrive up to ~12h late, so a chunk stops
+-- receiving writes about a day after it closes - but there is no reason to
+-- tighten it before the real compression ratio has been measured. Leaving it
+-- means the first chunks compress on their own in a week, which is exactly when
+-- we want the numbers anyway.
