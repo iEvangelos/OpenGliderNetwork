@@ -199,19 +199,24 @@ def collect(conn: psycopg.Connection) -> dict[str, Any]:
                count(*) FILTER (WHERE time > received_at + interval '60 seconds'),
                count(*) FILTER (WHERE latitude IS NULL OR longitude IS NULL),
                count(*) FILTER (WHERE altitude IS NULL),
-               count(*) FILTER (WHERE address !~ '^[0-9A-F]{{6}}$'),
+               count(*) FILTER (WHERE address IS NULL),
+               count(*) FILTER (WHERE address IS NOT NULL
+                                  AND address !~ '^[0-9A-F]{{6}}$'),
                max(extract(epoch FROM (received_at - time)))
         FROM {TABLE}
     """).fetchone()
-    stale, future, no_pos, no_alt, non_hex, max_lag = quality
+    stale, future, no_pos, no_alt, station, non_hex, max_lag = quality
     report["quality"] = {
         "stale_over_10min": stale,
         "stale_share": round(stale / rows, 5),
         "future_beyond_tolerance": future,
         "missing_position": no_pos,
         "missing_altitude": no_alt,
+        # Expected: ground station and weather beacons have no device address.
+        "station_beacons": station,
+        "station_share": round(station / rows, 4),
+        # Not expected: a non-null address that is not a 6-char hex device id.
         "non_hex_address": non_hex,
-        "non_hex_share": round(non_hex / rows, 4),
         "max_lag_seconds": round(max_lag) if max_lag is not None else None,
     }
 
@@ -324,8 +329,10 @@ def render(report: dict[str, Any]) -> str:
     out.append(f"  future beyond tolerance : {q['future_beyond_tolerance']:,}")
     out.append(f"  max lag observed        : {q['max_lag_seconds']}s")
     out.append(f"  missing position        : {q['missing_position']:,}")
-    out.append(f"  non-hex address         : {q['non_hex_address']:,} ({q['non_hex_share']:.2%})"
-               "   <- receiver/weather callsigns in the address column")
+    out.append(f"  station beacons         : {q['station_beacons']:,} ({q['station_share']:.2%})"
+               "   <- no device address, as expected")
+    out.append(f"  non-hex address         : {q['non_hex_address']:,}"
+               + ("   <- unexpected, should be 0" if q["non_hex_address"] else ""))
 
     if pr := report.get("projection"):
         section("Projection")

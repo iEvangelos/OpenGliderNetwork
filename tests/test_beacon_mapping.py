@@ -69,18 +69,25 @@ def test_weather_beacon_maps_every_weather_field(raw_beacons):
     assert params["barometric_pressure"] == 10201
 
 
-def test_receiver_beacon_falls_back_to_callsign_for_address(raw_beacons):
-    """Receiver beacons carry no hex address, but the column is NOT NULL."""
-    beacon = parse(raw_beacons["receiver"])
+@pytest.mark.parametrize("label", ["receiver", "weather_station"])
+def test_station_beacons_have_no_device_address(raw_beacons, label):
+    """Stations report their own position and carry no device address.
+
+    Copying the callsign into `address` put non-hex values into the column the
+    device database joins against, and gave every station its own compression
+    segment. The callsign is already in `name`.
+    """
+    beacon = parse(raw_beacons[label])
     assert "address" not in beacon
     params = build_position_params(beacon, IngestStats())
-    assert params["address"] == beacon["name"]
-    assert params["beacon_type"] == "receiver"
+    assert params["address"] is None
+    assert params["name"] == beacon["name"]
 
 
-def test_not_null_columns_always_populated(full_capture):
-    """time and address are NOT NULL; nothing in a real capture may violate that."""
+def test_aircraft_addresses_are_always_hex(full_capture):
+    """Whatever lands in `address` must be a device id, never a callsign."""
     stats = IngestStats()
+    seen = 0
     for raw in full_capture:
         if raw.startswith("#"):
             continue
@@ -88,8 +95,13 @@ def test_not_null_columns_always_populated(full_capture):
         if not beacon.get("aprs_type", "").startswith("position"):
             continue
         params = build_position_params(beacon, stats)
+        # time is NOT NULL and must survive every real beacon.
         assert params["time"] is not None, raw
-        assert params["address"] is not None, raw
+        if params["address"] is not None:
+            assert re.fullmatch(r"[0-9A-F]{6}", params["address"]), raw
+            assert params["address"] != params["name"], raw
+            seen += 1
+    assert seen > 0
 
 
 def test_insert_column_list_matches_the_migration():

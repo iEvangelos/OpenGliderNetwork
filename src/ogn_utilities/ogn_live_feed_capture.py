@@ -11,6 +11,7 @@ import os
 import time
 from collections import Counter
 from datetime import datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 import psycopg
@@ -43,6 +44,13 @@ STATS_INTERVAL = float(os.environ.get("OGN_STATS_INTERVAL", "60"))
 # future, so a small forward tolerance catches the whole class. The tolerance
 # absorbs ordinary clock jitter between an aircraft's GPS and our host.
 FUTURE_TOLERANCE = timedelta(seconds=60)
+
+# Liveness file for a container healthcheck. `restart: unless-stopped` only
+# notices a process that has died - it cannot see one that is alive but
+# receiving nothing, which is the failure that actually loses data quietly.
+# Unset means disabled.
+HEARTBEAT_FILE = os.environ.get("OGN_HEARTBEAT_FILE")
+HEARTBEAT_INTERVAL = float(os.environ.get("OGN_HEARTBEAT_INTERVAL", "30"))
 
 # Columns line up 1:1 with aircraft_positions in db/migrations/001_initial_schema.sql
 # (geom is generated from latitude/longitude and is never inserted directly).
@@ -128,6 +136,41 @@ def format_weather(beacon: Beacon) -> str:
     )
 
 
+class Heartbeat:
+    """Touches a file while position beacons are arriving.
+
+    Deliberately keyed on beacon *receipt*, not on successful database writes.
+    Those are different failures: if the database is down the ingester is still
+    doing its job and the circuit breaker is handling it, and conflating the two
+    would make a healthcheck restart a process whose feed is perfectly healthy.
+
+    Rate-limited, because at the measured feed rate an untimed touch would be
+    ~50 filesystem writes a second to say something that changes once a minute.
+    """
+
+    def __init__(self, path: str | None, interval: float = HEARTBEAT_INTERVAL) -> None:
+        self.path = Path(path) if path else None
+        self.interval = interval
+        self._last = 0.0
+        self._warned = False
+
+    def beat(self) -> None:
+        if self.path is None:
+            return
+        now = time.monotonic()
+        if now - self._last < self.interval:
+            return
+        self._last = now
+        try:
+            self.path.touch()
+        except OSError as e:
+            # A heartbeat that cannot be written is a monitoring problem, not a
+            # reason to stop capturing. Warn once, then stay quiet.
+            if not self._warned:
+                log.warning("could not write heartbeat to %s: %s", self.path, e)
+                self._warned = True
+
+
 class IngestStats:
     """Counters summarised to the log every STATS_INTERVAL seconds.
 
@@ -138,7 +181,8 @@ class IngestStats:
 
     FIRST_N_ERRORS = 3
 
-    def __init__(self) -> None:
+    def __init__(self, heartbeat: "Heartbeat | None" = None) -> None:
+        self.heartbeat = heartbeat or Heartbeat(None)
         self.counts: Counter[str] = Counter()
         self.errors_seen: Counter[str] = Counter()
         self.started = time.monotonic()
@@ -320,10 +364,12 @@ def build_position_params(beacon: Beacon, stats: IngestStats) -> dict[str, Any]:
     return {
         "time": moment,
         "received_at": received_at,
-        # Receiver and weather beacons carry no hex device address. Falling back
-        # to the callsign keeps the NOT NULL satisfied; Phase 1 separates these
-        # two identifier kinds properly.
-        "address": beacon.get("address") or beacon.get("name"),
+        # NULL for ground station and weather beacons, which report their own
+        # position and have no device address. The callsign is already carried
+        # in `name`; copying it here would put non-hex values in a column the
+        # device database joins against, and give every station its own
+        # compression segment. See migration 004.
+        "address": beacon.get("address"),
         "address_type": beacon.get("address_type"),
         "beacon_type": beacon.get("beacon_type"),
         "aircraft_type": beacon.get("aircraft_type"),
@@ -396,6 +442,8 @@ def handle_beacon(raw_message: str, writer: BeaconWriter) -> None:
     aprs_type = beacon.get("aprs_type")
 
     if aprs_type in ("position", "position_weather"):
+        # Feed liveness is measured here, on receipt, before any database work.
+        stats.heartbeat.beat()
         if log.isEnabledFor(logging.DEBUG):
             log.debug("%s", format_position(beacon))
             if aprs_type == "position_weather":
@@ -424,7 +472,7 @@ def process_beacon(raw_message: str, writer: BeaconWriter) -> None:
 def main() -> None:
     configure_logging()
 
-    stats = IngestStats()
+    stats = IngestStats(Heartbeat(HEARTBEAT_FILE))
     writer = BeaconWriter(stats)
 
     # Fail loudly now if the database is unreachable or misconfigured, rather
@@ -432,6 +480,8 @@ def main() -> None:
     writer.connect_now()
 
     client = AprsClient(aprs_user=APRS_USER, aprs_filter=APRS_FILTER)
+    if HEARTBEAT_FILE:
+        log.info("heartbeat file: %s (every %.0fs)", HEARTBEAT_FILE, HEARTBEAT_INTERVAL)
     log.info("connecting to APRS-IS as %s with filter %r", APRS_USER, APRS_FILTER)
     client.connect()
 

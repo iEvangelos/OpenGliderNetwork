@@ -112,6 +112,28 @@ rather than being averaged into a misleadingly low rate.
 | `OGN_APRS_USER` | `N0CALL` | APRS-IS callsign. Read-only access needs no real credentials. |
 | `OGN_STATS_INTERVAL` | `60` | Seconds between ingest summary lines. |
 | `OGN_LOG_LEVEL` | `INFO` | `DEBUG` logs every beacon — for troubleshooting only. |
+| `OGN_HEARTBEAT_FILE` | unset | Liveness file, touched while position beacons arrive. Unset disables it. |
+| `OGN_HEARTBEAT_INTERVAL` | `30` | Seconds between touches. |
+
+## Liveness
+
+`restart: unless-stopped` restarts a process that has died. It cannot see one
+that is alive and connected but receiving nothing — which is the failure that
+loses data quietly. Point the ingester at a heartbeat file and check its age:
+
+```bash
+OGN_HEARTBEAT_FILE=/tmp/ogn-heartbeat uv run ogn-livefeedlisten
+```
+
+```bash
+test $(( $(date +%s) - $(stat -c %Y /tmp/ogn-heartbeat) )) -lt 300
+```
+
+The file is touched on beacon *receipt*, not on successful database writes.
+Those are different failures: during a database outage the feed is healthy and
+the circuit breaker is already shedding load, so restarting would not help.
+Server keepalives do not count either — APRS-IS keeps sending those on a
+connection delivering no beacons at all, which is exactly what this detects.
 
 ## Schema changes
 
