@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OGN Tracker</title>
+<link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<div id="map"></div>
+
+<header id="bar">
+  <div class="group">
+    <button id="mode-live" class="mode active">Live</button>
+    <button id="mode-playback" class="mode">Playback</button>
+  </div>
+
+  <div class="group" id="range-controls" hidden>
+    <label>From <input type="datetime-local" id="from"></label>
+    <label>To <input type="datetime-local" id="to"></label>
+    <button id="load">Load</button>
+    <span class="preset-group">
+      <button class="preset" data-hours="1">1h</button>
+      <button class="preset" data-hours="4">4h</button>
+      <button class="preset" data-hours="12">12h</button>
+      <button class="preset" data-hours="24">24h</button>
+    </span>
+  </div>
+
+  <div class="group right">
+    <label class="toggle"><input type="checkbox" id="show-receivers" checked> Ground stations</label>
+    <label class="toggle"><input type="checkbox" id="show-trails" checked> Trails</label>
+    <span id="status">connecting…</span>
+  </div>
+</header>
+
+<footer id="transport" hidden>
+  <button id="play">▶</button>
+  <input type="range" id="scrub" min="0" max="1000" value="0" step="1">
+  <span id="clock" class="mono">—</span>
+  <span class="speeds">
+    <button class="speed active" data-speed="1">1×</button>
+    <button class="speed" data-speed="2">2×</button>
+    <button class="speed" data-speed="4">4×</button>
+    <button class="speed" data-speed="8">8×</button>
+    <button class="speed" data-speed="16">16×</button>
+  </span>
+  <span id="playback-summary"></span>
+</footer>
+
+<aside id="details" hidden>
+  <button id="details-close" aria-label="Close">×</button>
+  <h2 id="d-title">—</h2>
+  <p id="d-subtitle" class="muted"></p>
+  <dl>
+    <dt>Altitude</dt><dd id="d-alt">—</dd>
+    <dt>Ground speed</dt><dd id="d-speed">—</dd>
+    <dt>Heading</dt><dd id="d-track">—</dd>
+    <dt>Climb</dt><dd id="d-climb">—</dd>
+    <dt>Address</dt><dd id="d-address" class="mono">—</dd>
+    <dt>Type</dt><dd id="d-type">—</dd>
+    <dt>Last fix</dt><dd id="d-time">—</dd>
+  </dl>
+</aside>
+
+<div id="legend">
+  <span class="swatch" style="--c:#3fb1ff"></span>0
+  <span class="swatch" style="--c:#4ce0b3"></span>500
+  <span class="swatch" style="--c:#ffd166"></span>1500
+  <span class="swatch" style="--c:#ff8c42"></span>3000
+  <span class="swatch" style="--c:#ff5c7a"></span>5000&nbsp;m
+</div>
+
+<div id="error" hidden></div>
+
+<script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

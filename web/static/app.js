@@ -1,0 +1,572 @@
+/* OGN Tracker — map, live view and historical playback.
+ *
+ * Two modes share one renderer. Live polls /api/live for the newest position of
+ * every aircraft; playback loads a whole time range up front and animates a
+ * virtual clock across it, interpolating between fixes.
+ *
+ * Loading the range up front is affordable only because the server buckets it:
+ * resolution coarsens with range length, so a 20-hour request returns fewer
+ * points than a 10-minute one. Without that a peak hour would be ~19 MB of JSON.
+ */
+
+const API = "/api";
+
+// Any MapLibre style URL. Swap for a Mapbox style (plus a token) or a
+// self-hosted one by setting this at build time; nothing else depends on it.
+const MAP_STYLE = "https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json";
+
+const LIVE_POLL_MS = 3000;
+const TRAIL_MS = 5 * 60 * 1000;      // how much history to draw behind an aircraft
+const FIT_PADDING = 60;
+
+// OGN aircraft type codes.
+const AIRCRAFT_TYPES = {
+  0: "Unknown", 1: "Glider", 2: "Tow plane", 3: "Helicopter", 4: "Parachute",
+  5: "Drop plane", 6: "Hang glider", 7: "Paraglider", 8: "Powered aircraft",
+  9: "Jet", 10: "UFO", 11: "Balloon", 12: "Airship", 13: "UAV",
+  15: "Static object",
+};
+
+const state = {
+  mode: "live",
+  live: null,               // last /live payload
+  playback: null,           // { tracks, startMs, endMs, resolution }
+  clock: 0,                 // virtual time in playback, epoch ms
+  playing: false,
+  speed: 1,
+  selected: null,           // address
+  lastFrame: 0,
+  fitted: false,
+};
+
+const $ = (id) => document.getElementById(id);
+
+/* ------------------------------------------------------------------ map -- */
+
+const map = new maplibregl.Map({
+  container: "map",
+  style: MAP_STYLE,
+  center: [-0.6, 51.5],
+  zoom: 7,
+  attributionControl: { compact: true },
+});
+map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "bottom-right");
+map.addControl(new maplibregl.ScaleControl({ unit: "metric" }), "bottom-right");
+
+map.on("error", (e) => {
+  // A style that fails to load leaves a blank page with no explanation, which
+  // looks identical to "there is no data".
+  const message = e?.error?.message || "map error";
+  if (/style|sprite|glyphs|tiles/i.test(message)) {
+    showError(`Basemap failed to load (${message}). Aircraft data is unaffected — check MAP_STYLE in app.js.`);
+  }
+});
+
+map.on("load", () => {
+  map.addImage("aircraft", triangleIcon(), { pixelRatio: 2, sdf: true });
+
+  map.addSource("trails", emptySource());
+  map.addLayer({
+    id: "trails",
+    type: "line",
+    source: "trails",
+    layout: { "line-cap": "round", "line-join": "round" },
+    paint: {
+      "line-color": altitudeColour(),
+      "line-width": ["case", selectedFilter(), 3, 1.4],
+      "line-opacity": ["case", selectedFilter(), 0.95, 0.45],
+    },
+  });
+
+  map.addSource("receivers", emptySource());
+  map.addLayer({
+    id: "receivers",
+    type: "circle",
+    source: "receivers",
+    paint: {
+      "circle-radius": 4,
+      "circle-color": ["case", ["get", "online"], "#4ce0b3", "#6e7681"],
+      "circle-opacity": 0.85,
+      "circle-stroke-width": 1,
+      "circle-stroke-color": "#0d1117",
+    },
+  });
+
+  map.addSource("aircraft", emptySource());
+  map.addLayer({
+    id: "aircraft",
+    type: "symbol",
+    source: "aircraft",
+    layout: {
+      "icon-image": "aircraft",
+      "icon-rotate": ["get", "track"],
+      "icon-rotation-alignment": "map",
+      "icon-allow-overlap": true,
+      "icon-size": ["case", selectedFilter(), 1.15, 0.8],
+      "text-field": ["get", "label"],
+      "text-font": ["Open Sans Regular", "Noto Sans Regular"],
+      "text-size": 11,
+      "text-offset": [0, 1.2],
+      "text-anchor": "top",
+      "text-allow-overlap": false,
+      "text-optional": true,
+    },
+    paint: {
+      "icon-color": altitudeColour(),
+      "text-color": "#e6edf3",
+      "text-halo-color": "#0d1117",
+      "text-halo-width": 1.5,
+    },
+  });
+
+  map.on("click", "aircraft", (e) => select(e.features[0].properties.address));
+  map.on("click", "receivers", (e) => {
+    const p = e.features[0].properties;
+    new maplibregl.Popup({ closeButton: false })
+      .setLngLat(e.lngLat)
+      .setHTML(
+        `<strong>${escapeHtml(p.name)}</strong><br>` +
+        `<span class="muted">${p.online === "true" || p.online === true ? "online" : "offline"}` +
+        `${p.altitude != null && p.altitude !== "" ? ` · ${Math.round(p.altitude)} m` : ""}</span>`
+      )
+      .addTo(map);
+  });
+  for (const layer of ["aircraft", "receivers"]) {
+    map.on("mouseenter", layer, () => (map.getCanvas().style.cursor = "pointer"));
+    map.on("mouseleave", layer, () => (map.getCanvas().style.cursor = ""));
+  }
+  map.on("click", (e) => {
+    if (!map.queryRenderedFeatures(e.point, { layers: ["aircraft"] }).length) select(null);
+  });
+
+  // Must come after the sources exist. Called before load, setData was a no-op
+  // on an undefined source and the stations silently never appeared.
+  refreshReceivers();
+  setInterval(refreshReceivers, 60000);
+
+  startLive();
+  requestAnimationFrame(tick);
+});
+
+const emptySource = () => ({
+  type: "geojson",
+  data: { type: "FeatureCollection", features: [] },
+});
+
+// Altitude ramp, shared by aircraft and trails so a climb reads the same way in
+// both. Metres.
+const altitudeColour = () => [
+  "interpolate", ["linear"], ["coalesce", ["get", "alt"], 0],
+  0, "#3fb1ff", 500, "#4ce0b3", 1500, "#ffd166", 3000, "#ff8c42", 5000, "#ff5c7a",
+];
+
+const selectedFilter = () => ["==", ["get", "address"], ["literal", ""]];
+
+/** A triangle pointing north, rotated per-feature by heading. */
+function triangleIcon() {
+  const size = 36;
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = size;
+  const ctx = canvas.getContext("2d");
+  ctx.beginPath();
+  ctx.moveTo(size / 2, 3);
+  ctx.lineTo(size - 7, size - 5);
+  ctx.lineTo(size / 2, size * 0.72);
+  ctx.lineTo(7, size - 5);
+  ctx.closePath();
+  // Registered as an SDF image, so only the alpha channel matters - the fill
+  // colour here is irrelevant and icon-color recolours it per feature. Drawn
+  // solid white with no stroke because a stroke would become part of the shape.
+  ctx.fillStyle = "#ffffff";
+  ctx.fill();
+  return ctx.getImageData(0, 0, size, size);
+}
+
+/* ------------------------------------------------------------------ data -- */
+
+async function api(path) {
+  const response = await fetch(`${API}${path}`);
+  if (!response.ok) {
+    let detail = response.statusText;
+    try { detail = (await response.json()).detail ?? detail; } catch { /* not json */ }
+    throw new Error(detail);
+  }
+  return response.json();
+}
+
+async function refreshReceivers() {
+  try {
+    const data = await api("/receivers");
+    map.getSource("receivers")?.setData({
+      type: "FeatureCollection",
+      features: data.receivers.map((r) => ({
+        type: "Feature",
+        geometry: { type: "Point", coordinates: [r.longitude, r.latitude] },
+        properties: { name: r.name, online: r.online, altitude: r.altitude },
+      })),
+    });
+  } catch (e) {
+    console.warn("receivers unavailable", e);
+  }
+}
+
+/* ------------------------------------------------------------------ live -- */
+
+let livePoller = null;
+
+function startLive() {
+  stopLive();
+  pollLive();
+  livePoller = setInterval(pollLive, LIVE_POLL_MS);
+}
+
+function stopLive() {
+  if (livePoller) clearInterval(livePoller);
+  livePoller = null;
+}
+
+async function pollLive() {
+  try {
+    const [live, health] = await Promise.all([api("/live"), api("/health")]);
+    state.live = live;
+    setStatus(
+      health.ingest_stalled
+        ? `ingest stalled (${health.data_age_seconds}s)`
+        : `${live.count} aircraft · live`,
+      health.ingest_stalled ? "stalled" : ""
+    );
+    if (state.mode === "live") {
+      renderAircraft(live.aircraft.map(toStateFromLive));
+      maybeFit(live.aircraft);
+    }
+    clearError();
+  } catch (e) {
+    setStatus(`API error: ${e.message}`, "error");
+  }
+}
+
+const toStateFromLive = (a) => ({
+  address: a.address,
+  lat: a.latitude, lon: a.longitude, alt: a.altitude,
+  track: a.track, speed: a.ground_speed, climb: a.climb_rate,
+  registration: a.registration, cn: a.competition_number,
+  model: a.aircraft_model, identified: a.identified,
+  type: a.aircraft_type, time: a.time,
+});
+
+/* -------------------------------------------------------------- playback -- */
+
+async function loadPlayback() {
+  const from = $("from").value, to = $("to").value;
+  if (!from || !to) return showError("Pick both a start and an end time.");
+
+  $("load").disabled = true;
+  setStatus("loading…");
+  try {
+    // datetime-local has no timezone; the API treats a naive timestamp as UTC,
+    // and the pickers are populated in UTC to match.
+    const data = await api(`/playback?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`);
+
+    const tracks = data.tracks.map((t) => {
+      const times = t.points.map((p) => Date.parse(p.t));
+      return { ...t, times, points: t.points };
+    }).filter((t) => t.times.length > 0);
+
+    state.playback = {
+      tracks,
+      startMs: Date.parse(data.from),
+      endMs: Date.parse(data.to),
+      resolution: data.resolution_seconds,
+    };
+    state.clock = state.playback.startMs;
+    state.playing = false;
+    updatePlayButton();
+
+    $("playback-summary").textContent =
+      `${tracks.length} tracks · ${data.points.toLocaleString()} points · ${data.resolution_seconds}s`;
+    setStatus(`${tracks.length} tracks loaded`);
+    if (data.truncated) {
+      showError("Response was truncated — narrow the range or the area to see everything.");
+    } else {
+      clearError();
+    }
+
+    state.fitted = false;
+    maybeFit(tracks.flatMap((t) => t.points.map((p) => ({ latitude: p.lat, longitude: p.lon }))));
+    renderPlaybackFrame();
+  } catch (e) {
+    showError(`Could not load playback: ${e.message}`);
+    setStatus("load failed", "error");
+  } finally {
+    $("load").disabled = false;
+  }
+}
+
+/** Position of one track at time `t`, interpolated between bracketing fixes. */
+function positionAt(track, t) {
+  const { times, points } = track;
+  if (t < times[0] || t > times[times.length - 1]) return null;
+
+  // Binary search for the last fix at or before t.
+  let lo = 0, hi = times.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (times[mid] <= t) lo = mid; else hi = mid - 1;
+  }
+  const a = points[lo];
+  if (lo === times.length - 1) return a;
+
+  const b = points[lo + 1];
+  const span = times[lo + 1] - times[lo];
+  const f = span > 0 ? (t - times[lo]) / span : 0;
+  return {
+    lat: lerp(a.lat, b.lat, f),
+    lon: lerp(a.lon, b.lon, f),
+    alt: lerp(a.alt, b.alt, f),
+    speed: lerp(a.speed, b.speed, f),
+    climb: lerp(a.climb, b.climb, f),
+    track: lerpAngle(a.track, b.track, f),
+  };
+}
+
+const lerp = (a, b, f) => (a == null || b == null ? (a ?? b) : a + (b - a) * f);
+
+/** Headings wrap at 360; a naive lerp from 350 to 10 spins the long way round. */
+function lerpAngle(a, b, f) {
+  if (a == null || b == null) return a ?? b;
+  let delta = ((b - a + 540) % 360) - 180;
+  return (a + delta * f + 360) % 360;
+}
+
+function renderPlaybackFrame() {
+  const pb = state.playback;
+  if (!pb) return;
+
+  const aircraft = [];
+  const trails = [];
+  for (const track of pb.tracks) {
+    const at = positionAt(track, state.clock);
+    if (!at) continue;
+    aircraft.push({
+      address: track.address,
+      lat: at.lat, lon: at.lon, alt: at.alt,
+      track: at.track, speed: at.speed, climb: at.climb,
+      registration: track.registration, cn: track.competition_number,
+      model: track.aircraft_model, identified: track.identified,
+      type: track.aircraft_type,
+      time: new Date(state.clock).toISOString(),
+    });
+
+    if ($("show-trails").checked) {
+      const since = state.clock - TRAIL_MS;
+      const coords = [];
+      for (let i = 0; i < track.times.length; i++) {
+        if (track.times[i] > state.clock) break;
+        if (track.times[i] >= since) coords.push([track.points[i].lon, track.points[i].lat]);
+      }
+      coords.push([at.lon, at.lat]);
+      if (coords.length > 1) {
+        trails.push({
+          type: "Feature",
+          geometry: { type: "LineString", coordinates: coords },
+          properties: { address: track.address, alt: at.alt },
+        });
+      }
+    }
+  }
+
+  renderAircraft(aircraft);
+  map.getSource("trails")?.setData({ type: "FeatureCollection", features: trails });
+
+  const progress = (state.clock - pb.startMs) / (pb.endMs - pb.startMs);
+  $("scrub").value = String(Math.round(progress * 1000));
+  $("clock").textContent = new Date(state.clock).toISOString().replace("T", " ").slice(0, 19) + "Z";
+}
+
+/** Drives playback. Advancing by real elapsed time × speed keeps the animation
+ *  honest on a slow frame instead of drifting. */
+function tick(now) {
+  if (state.playing && state.playback) {
+    const elapsed = state.lastFrame ? now - state.lastFrame : 0;
+    state.clock += elapsed * state.speed;
+    if (state.clock >= state.playback.endMs) {
+      state.clock = state.playback.endMs;
+      state.playing = false;
+      updatePlayButton();
+    }
+    renderPlaybackFrame();
+  }
+  state.lastFrame = now;
+  requestAnimationFrame(tick);
+}
+
+/* -------------------------------------------------------------- renderer -- */
+
+function renderAircraft(list) {
+  map.getSource("aircraft")?.setData({
+    type: "FeatureCollection",
+    features: list.map((a) => ({
+      type: "Feature",
+      geometry: { type: "Point", coordinates: [a.lon, a.lat] },
+      properties: {
+        address: a.address,
+        alt: a.alt ?? 0,
+        track: a.track ?? 0,
+        label: labelFor(a),
+      },
+    })),
+  });
+  if (state.selected) {
+    const chosen = list.find((a) => a.address === state.selected);
+    if (chosen) showDetails(chosen);
+  }
+}
+
+const labelFor = (a) => a.cn || a.registration || a.address;
+
+function select(address) {
+  state.selected = address;
+  const filter = ["==", ["get", "address"], ["literal", address ?? ""]];
+  map.setLayoutProperty("aircraft", "icon-size", ["case", filter, 1.15, 0.8]);
+  map.setPaintProperty("trails", "line-width", ["case", filter, 3, 1.4]);
+  map.setPaintProperty("trails", "line-opacity", ["case", filter, 0.95, 0.45]);
+
+  if (!address) return $("details").setAttribute("hidden", "");
+  const source = state.mode === "live"
+    ? (state.live?.aircraft ?? []).map(toStateFromLive)
+    : currentPlaybackStates();
+  const chosen = source.find((a) => a.address === address);
+  if (chosen) showDetails(chosen);
+}
+
+function currentPlaybackStates() {
+  if (!state.playback) return [];
+  return state.playback.tracks.flatMap((track) => {
+    const at = positionAt(track, state.clock);
+    return at ? [{
+      address: track.address, ...at,
+      registration: track.registration, cn: track.competition_number,
+      model: track.aircraft_model, identified: track.identified,
+      type: track.aircraft_type, time: new Date(state.clock).toISOString(),
+    }] : [];
+  });
+}
+
+function showDetails(a) {
+  $("details").removeAttribute("hidden");
+  $("d-title").textContent = a.registration || a.cn || a.address;
+  $("d-subtitle").textContent = a.identified === false
+    ? "identity withheld"
+    : [a.model, a.cn && `CN ${a.cn}`].filter(Boolean).join(" · ") || "unidentified";
+  $("d-alt").textContent = fmt(a.alt, 0, " m");
+  $("d-speed").textContent = fmt(a.speed, 0, " km/h");
+  $("d-track").textContent = a.track == null ? "—" : `${Math.round(a.track)}°`;
+  $("d-climb").textContent = fmt(a.climb, 1, " m/s");
+  $("d-address").textContent = a.address;
+  $("d-type").textContent = AIRCRAFT_TYPES[a.type] ?? "—";
+  $("d-time").textContent = a.time ? a.time.replace("T", " ").slice(0, 19) + "Z" : "—";
+}
+
+const fmt = (v, dp, unit) => (v == null ? "—" : `${Number(v).toFixed(dp)}${unit}`);
+
+function maybeFit(points) {
+  if (state.fitted || !points?.length) return;
+  const bounds = new maplibregl.LngLatBounds();
+  for (const p of points) {
+    const lon = p.longitude ?? p.lon, lat = p.latitude ?? p.lat;
+    if (lon != null && lat != null) bounds.extend([lon, lat]);
+  }
+  if (!bounds.isEmpty()) {
+    map.fitBounds(bounds, { padding: FIT_PADDING, maxZoom: 11, duration: 600 });
+    state.fitted = true;
+  }
+}
+
+/* ---------------------------------------------------------------- chrome -- */
+
+function setStatus(text, cls = "") { const el = $("status"); el.textContent = text; el.className = cls; }
+function showError(text) { const el = $("error"); el.textContent = text; el.removeAttribute("hidden"); }
+function clearError() { $("error").setAttribute("hidden", ""); }
+const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) =>
+  ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+function setMode(mode) {
+  state.mode = mode;
+  document.body.classList.toggle("playback", mode === "playback");
+  $("mode-live").classList.toggle("active", mode === "live");
+  $("mode-playback").classList.toggle("active", mode === "playback");
+  $("range-controls").hidden = mode !== "playback";
+  $("transport").hidden = mode !== "playback";
+  state.fitted = false;
+  select(null);
+
+  if (mode === "live") {
+    state.playing = false;
+    updatePlayButton();
+    map.getSource("trails")?.setData({ type: "FeatureCollection", features: [] });
+    startLive();
+  } else {
+    stopLive();
+    setPresetRange(1);
+    loadPlayback();
+  }
+}
+
+function updatePlayButton() { $("play").textContent = state.playing ? "❚❚" : "▶"; }
+
+/** The pickers are UTC, matching the API and the stored data. Local time would
+ *  silently shift every query by the offset, and again at the DST change. */
+function setPresetRange(hours) {
+  const now = new Date();
+  const iso = (d) => d.toISOString().slice(0, 16);
+  $("to").value = iso(now);
+  $("from").value = iso(new Date(now.getTime() - hours * 3600 * 1000));
+}
+
+$("mode-live").onclick = () => setMode("live");
+$("mode-playback").onclick = () => setMode("playback");
+$("load").onclick = loadPlayback;
+$("details-close").onclick = () => select(null);
+
+for (const button of document.querySelectorAll(".preset")) {
+  button.onclick = () => { setPresetRange(Number(button.dataset.hours)); loadPlayback(); };
+}
+
+for (const button of document.querySelectorAll(".speed")) {
+  button.onclick = () => {
+    state.speed = Number(button.dataset.speed);
+    for (const other of document.querySelectorAll(".speed")) other.classList.remove("active");
+    button.classList.add("active");
+  };
+}
+
+$("play").onclick = () => {
+  if (!state.playback) return;
+  // Restarting from the end rather than refusing to play is the friendlier
+  // reading of pressing play on a finished timeline.
+  if (state.clock >= state.playback.endMs) state.clock = state.playback.startMs;
+  state.playing = !state.playing;
+  updatePlayButton();
+};
+
+$("scrub").oninput = (e) => {
+  if (!state.playback) return;
+  const { startMs, endMs } = state.playback;
+  state.clock = startMs + (Number(e.target.value) / 1000) * (endMs - startMs);
+  renderPlaybackFrame();
+};
+
+$("show-receivers").onchange = (e) =>
+  map.setLayoutProperty("receivers", "visibility", e.target.checked ? "visible" : "none");
+
+$("show-trails").onchange = (e) => {
+  if (!e.target.checked) map.getSource("trails")?.setData({ type: "FeatureCollection", features: [] });
+  else if (state.mode === "playback") renderPlaybackFrame();
+};
+
+document.addEventListener("keydown", (e) => {
+  if (e.target.tagName === "INPUT") return;
+  if (e.code === "Space" && state.mode === "playback") { e.preventDefault(); $("play").click(); }
+});
+
+setPresetRange(1);

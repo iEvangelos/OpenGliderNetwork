@@ -43,6 +43,27 @@ services:
       driver: json-file
       options: { max-size: "50m", max-file: "5" }
 
+  web:
+    build:
+      context: .
+      target: web
+    image: ogn-web:latest
+    container_name: ogn-web
+    ports:
+      - "127.0.0.1:${OGN_WEB_PORT:-8080}:8080"
+    depends_on:
+      api: { condition: service_healthy }
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/ >/dev/null || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    logging:
+      driver: json-file
+      options: { max-size: "50m", max-file: "5" }
+
 networks:
   # Created by the capture stack. external means this project attaches to it
   # rather than trying to own it, so bringing the app down never disturbs

@@ -212,7 +212,30 @@ beacon-level `no-tracking`/`stealth`); responses gzipped.
 parameter, measure against real data, add a CAGG only if the raw query is too
 slow. Pre-optimising here risks materialising the wrong thing.
 
-## Phase 4 — Frontend
+## Phase 4 — Frontend ✅ COMPLETE
+
+MapLibre GL JS, chosen so the map opens without a Mapbox account or token;
+`MAP_STYLE` in `app.js` swaps the basemap, and Mapbox is a near-drop-in if
+wanted later. Served by nginx, which also reverse-proxies the API beneath the
+same origin — no CORS, and no API hostname baked into the frontend.
+
+Live polling, range playback with scrub and 1×–16× speed, altitude-coloured
+heading arrows, five-minute trails, ground stations, and a details panel
+carrying altitude, ground speed, heading, climb, type and time-correct identity.
+
+Verified in a browser against live data. Three bugs found and fixed that way,
+none of which would have shown up in a unit test:
+
+- The `hidden` attribute only sets `display: none` from the UA stylesheet, so
+  the author `display: flex` silently beat it and the playback controls showed
+  in live mode.
+- `icon-color` only applies to SDF images; the icon was registered as a plain
+  raster, so every aircraft rendered white instead of altitude-coloured.
+- `refreshReceivers()` ran before the map's `load` event, so `setData` hit an
+  undefined source through optional chaining and the ground stations silently
+  never appeared.
+
+### Original design notes
 
 Map with ground stations and aircraft; aircraft labels showing altitude, ground
 speed, heading, identity. Time-range picker, play bar with scrub, speed multiplier

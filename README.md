@@ -167,6 +167,44 @@ beacon `no-tracking` or `stealth` flags, or marked untracked in the device
 registry, are absent from every endpoint. Aircraft that opted out of
 identification are still drawn, but anonymously.
 
+## Map
+
+Brought up with the API by the same command:
+
+```bash
+docker compose -f docker-compose.api.yml -p ogn-app up -d --build
+```
+
+Then open **http://127.0.0.1:8080**.
+
+nginx serves the page and reverse-proxies the API beneath the same origin, so
+there is no CORS to negotiate and no API hostname compiled into the frontend —
+it just calls `/api/...` relative to wherever it is served from.
+
+**Live** polls every three seconds for the newest position of every aircraft.
+**Playback** loads a whole time range up front and animates a virtual clock
+across it, interpolating between fixes, with play/pause, a scrub bar and
+1×–16× speed. Space bar toggles play.
+
+Aircraft are drawn as heading-rotated arrows coloured by altitude, labelled with
+competition number, registration or hex address in that order of preference.
+Clicking one shows altitude, ground speed, heading, climb rate, type and the
+identity it held at that moment. Ground stations are circles, green when heard
+recently. Trails show the last five minutes.
+
+Loading a whole range into the browser is only affordable because the server
+buckets it — see the API section. A 20-hour range returns fewer points than a
+10-minute one.
+
+### Basemap
+
+`MAP_STYLE` at the top of `web/static/app.js` is any MapLibre style URL. It
+defaults to CARTO's dark basemap, which needs no account, so the map works
+immediately. To use Mapbox instead, point it at a Mapbox style and append your
+token — MapLibre and Mapbox GL JS have near-identical APIs, so nothing else
+changes. If the basemap fails to load the page says so rather than showing a
+blank canvas that looks like missing data.
+
 ## Configuration
 
 | Variable | Default | Purpose |
@@ -183,6 +221,7 @@ identification are still drawn, but anonymously.
 | `OGN_API_DB_USER` | `ogn_readonly` | Role the API connects as. |
 | `OGN_API_DB_PASSWORD` | — | Required by the API, no default and no fallback. |
 | `OGN_API_PORT` | `8000` | Host port for the API, bound to loopback. |
+| `OGN_WEB_PORT` | `8080` | Host port for the map, bound to loopback. |
 | `OGN_LIVE_WINDOW_SECONDS` | `120` | How recently an aircraft must have been heard to count as live. |
 | `OGN_FLIGHT_GAP_MINUTES` | `10` | Silence after which a track is treated as a new flight. |
 | `OGN_MAX_PLAYBACK_DAYS` | `7` | Longest range `/playback` will accept. |

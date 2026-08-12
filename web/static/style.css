@@ -1,0 +1,173 @@
+:root {
+  --bg: #0d1117;
+  --panel: #161b22e6;
+  --border: #30363d;
+  --text: #e6edf3;
+  --muted: #8b949e;
+  --accent: #4ce0b3;
+}
+
+* { box-sizing: border-box; }
+
+/* The `hidden` attribute only sets `display: none` from the UA stylesheet, so
+ * any author `display` rule silently beats it - which left the playback
+ * controls visible in live mode. */
+[hidden] { display: none !important; }
+
+html, body {
+  margin: 0;
+  height: 100%;
+  background: var(--bg);
+  color: var(--text);
+  font: 14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif;
+  overflow: hidden;
+}
+
+#map { position: absolute; inset: 0; }
+
+/* ---- top bar ---- */
+
+#bar {
+  position: absolute;
+  top: 0; left: 0; right: 0;
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  padding: 8px 12px;
+  background: var(--panel);
+  backdrop-filter: blur(8px);
+  border-bottom: 1px solid var(--border);
+  z-index: 10;
+  flex-wrap: wrap;
+}
+
+.group { display: flex; align-items: center; gap: 6px; }
+.group.right { margin-left: auto; }
+
+button {
+  background: #21262d;
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 5px 11px;
+  cursor: pointer;
+  font: inherit;
+}
+button:hover { background: #30363d; }
+button.active { background: var(--accent); color: #05231b; border-color: var(--accent); font-weight: 600; }
+button:disabled { opacity: .45; cursor: not-allowed; }
+
+label { color: var(--muted); display: flex; align-items: center; gap: 5px; }
+
+input[type="datetime-local"] {
+  background: #0d1117;
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 4px 7px;
+  font: inherit;
+  color-scheme: dark;
+}
+
+.preset-group { display: flex; gap: 3px; margin-left: 4px; }
+.preset { padding: 4px 8px; font-size: 12px; }
+
+.toggle { cursor: pointer; user-select: none; }
+
+#status { color: var(--muted); font-size: 12px; min-width: 12ch; }
+#status.stalled { color: #ff8c42; }
+#status.error { color: #ff5c7a; }
+
+/* ---- transport ---- */
+
+#transport {
+  position: absolute;
+  bottom: 0; left: 0; right: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px;
+  background: var(--panel);
+  backdrop-filter: blur(8px);
+  border-top: 1px solid var(--border);
+  z-index: 10;
+}
+
+#play { width: 42px; font-size: 15px; }
+#scrub { flex: 1; accent-color: var(--accent); cursor: pointer; }
+#clock { min-width: 19ch; text-align: center; color: var(--accent); }
+.speeds { display: flex; gap: 3px; }
+.speed { padding: 4px 9px; font-size: 12px; }
+#playback-summary { color: var(--muted); font-size: 12px; min-width: 16ch; text-align: right; }
+
+.mono { font-family: ui-monospace, "SF Mono", Menlo, monospace; }
+.muted { color: var(--muted); }
+
+/* ---- details panel ---- */
+
+#details {
+  position: absolute;
+  top: 60px; right: 12px;
+  width: 260px;
+  padding: 14px 16px;
+  background: var(--panel);
+  backdrop-filter: blur(8px);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  z-index: 10;
+}
+#details h2 { margin: 0 0 2px; font-size: 17px; }
+#details p { margin: 0 0 10px; font-size: 12px; }
+#details dl { display: grid; grid-template-columns: auto 1fr; gap: 5px 12px; margin: 0; }
+#details dt { color: var(--muted); font-size: 12px; }
+#details dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+#details-close {
+  position: absolute; top: 8px; right: 8px;
+  border: none; background: none; color: var(--muted);
+  font-size: 20px; line-height: 1; padding: 2px 6px;
+}
+
+/* ---- legend ---- */
+
+#legend {
+  position: absolute;
+  bottom: 12px; left: 12px;
+  display: flex; align-items: center; gap: 4px;
+  padding: 6px 10px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font-size: 11px;
+  color: var(--muted);
+  z-index: 9;
+}
+body.playback #legend { bottom: 62px; }
+.swatch {
+  width: 12px; height: 12px; border-radius: 3px;
+  background: var(--c);
+  display: inline-block;
+  margin-left: 6px;
+}
+
+/* ---- error toast ---- */
+
+#error {
+  position: absolute;
+  top: 60px; left: 50%; transform: translateX(-50%);
+  max-width: 560px;
+  padding: 10px 16px;
+  background: #ff5c7a;
+  color: #2b0410;
+  border-radius: 8px;
+  z-index: 20;
+  font-size: 13px;
+}
+
+.maplibregl-popup-content {
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font: inherit;
+}
+.maplibregl-popup-tip { border-top-color: var(--border) !important; }

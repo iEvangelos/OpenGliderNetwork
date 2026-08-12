@@ -68,3 +68,11 @@ EXPOSE 8000
 # One worker by default. The queries are short and the pool is shared per
 # process, so scale with replicas rather than workers if it ever needs it.
 CMD ["uvicorn", "ogn_api.main:app", "--host", "0.0.0.0", "--port", "8000"]
+
+
+# Static map application. nginx also reverse-proxies the API beneath the same
+# origin, so the page has no CORS to negotiate and no API hostname baked in.
+FROM nginx:1.27-alpine AS web
+COPY web/nginx.conf /etc/nginx/conf.d/default.conf
+COPY web/static/ /usr/share/nginx/html/
+EXPOSE 8080
