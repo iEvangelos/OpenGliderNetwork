@@ -3,7 +3,11 @@ name = "OGN-LiveFeedTracker"
 version = "0.0.2"
 description = "This tool creates a PostgreSQL database and constantly tracks the OGN (Open Glider Network) live tracker"
 readme = "README.md"
-requires-python = ">=3.13.13"
+# Minor version, not a patch pin. ">=3.13.13" was whatever happened to be
+# installed when the project was created, and it rejects perfectly good
+# interpreters - including the 3.13.11 shipped by the uv base image, which broke
+# the container build. Nothing here needs a specific patch release.
+requires-python = ">=3.13"
 dependencies = [
     "ogn-client>=2.0.0",
     "psycopg[binary]>=3.2",

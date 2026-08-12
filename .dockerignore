@@ -1,0 +1,28 @@
+# Keep the build context small and never bake secrets or host-specific state
+# into an image layer.
+
+.venv/
+.git/
+.gitignore
+
+# Credentials - the container gets these from compose at runtime.
+.env
+
+# Captured data and reports: large, machine-specific, not needed to run.
+data/
+ogn-report.*
+
+# Not needed at runtime. README.md is deliberately NOT excluded - the build
+# backend reads it, since pyproject declares it as the project readme.
+tests/
+docs/
+
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+
+.DS_Store
+.vscode/
+.claude/

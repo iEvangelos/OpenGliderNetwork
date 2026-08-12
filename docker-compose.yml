@@ -1,15 +1,27 @@
-# docker-compose.yml - step 1: database only.
+# Capture stack: database, schema migration, live feed ingest, device database
+# sync. Intended to run unattended for months on a Linux host.
 #
-# The ingestion app isn't containerized yet (that's Phase 2). For now this
-# just brings up Postgres + PostGIS + TimescaleDB and persists data in a
-# named volume. Run `ogn-migrate` to create or update the schema, then run
-# the Python scripts on the host pointed at localhost:${POSTGRES_PORT}.
+# The map application is deliberately NOT here. It is a separate compose project
+# so it can be redeployed on its own schedule without touching capture, and
+# moved to its own host later without a redesign.
 #
-# Image: timescale/timescaledb-ha - bundles Postgres, PostGIS, and
-# TimescaleDB together (see https://github.com/timescale/timescaledb-docker-ha).
-# Tag is a floating major version (pg18), per the "floating tag" decision -
-# it'll track new builds for that Postgres major version rather than being
-# pinned to one exact build.
+# Image: timescale/timescaledb-ha bundles Postgres, PostGIS and TimescaleDB.
+# The tag is a floating major version, so it tracks new builds for that Postgres
+# major rather than pinning one exact build.
+
+x-app: &app
+  build: .
+  image: ogn-utilities:latest
+  env_file: [.env]
+  environment: &app-env
+    # Overrides the .env value. Host-run commands reach Postgres on localhost
+    # via the published port; containers reach it by service name on the compose
+    # network, on the internal port rather than the published one.
+    POSTGRES_HOST: db
+    POSTGRES_PORT: 5432
+  logging: &logging
+    driver: json-file
+    options: { max-size: "50m", max-file: "5" }
 
 services:
   db:
@@ -21,37 +33,90 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       POSTGRES_DB: ${POSTGRES_DB}
       # Deliberately NOT overriding PGDATA. This image runs as a non-root
-      # "postgres" user by default and only /home/postgres/pgdata (its
-      # built-in default, baked into the image with correct ownership) is
-      # safe to mount a fresh named volume onto. A custom path like /pgdata
-      # gets created by Docker as root:root with nothing to inherit
-      # ownership from, which the non-root postgres process can't then
-      # claim - that's what caused the "Operation not permitted" crash loop.
+      # "postgres" user and only /home/postgres/pgdata - its built-in default,
+      # baked into the image with correct ownership - is safe to mount a fresh
+      # named volume onto. A custom path gets created by Docker as root:root
+      # with nothing to inherit ownership from, which the non-root postgres
+      # process cannot then claim.
     ports:
-      - "${POSTGRES_PORT:-5432}:5432"
+      # Bound to loopback. The published port exists so host-run tools like
+      # ogn-stats can reach the database; it is not meant to be reachable from
+      # the network. The API connects over the compose network, or through an
+      # SSH tunnel if it lives on another host.
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     volumes:
-      # Named volume - Docker manages where this actually lives on disk.
-      # Survives container restarts/rebuilds; this is what makes the data
-      # persistent. Mounted at the image's real default data directory
-      # (PGDATA defaults to /home/postgres/pgdata/data, one level inside
-      # this) so Docker seeds the new volume with the correct pre-existing
-      # ownership instead of creating it blank as root.
+      # Named volume - Docker manages where this lives on disk. Mounted at the
+      # image's real default data directory so Docker seeds the new volume with
+      # the correct pre-existing ownership instead of creating it blank as root.
+      #
+      # No /docker-entrypoint-initdb.d mount: that directory only runs against a
+      # brand new data directory, which cannot evolve a database that already
+      # holds data. Schema is owned by db/migrations and applied by the migrate
+      # service below.
       - ogn-data:/home/postgres/pgdata
-      # No /docker-entrypoint-initdb.d mount. That directory only runs against a
-      # brand new data directory, which makes it useless for evolving a database
-      # that already holds data. Schema is owned by db/migrations/ instead - run
-      # `ogn-migrate` (Phase 2 turns this into a one-shot compose service that
-      # gates the ingester).
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
       interval: 5s
       timeout: 5s
       retries: 10
-    logging:
-      # Without a cap, months of container logs fill the disk that Postgres is
-      # also writing to.
-      driver: json-file
-      options: { max-size: "50m", max-file: "5" }
+    logging: *logging
+
+  # One-shot. Runs to completion, then the services that depend on it start.
+  # Applying pending migrations before any writer connects is what stops a new
+  # ingester writing against last month's schema.
+  migrate:
+    <<: *app
+    command: ["ogn-migrate"]
+    depends_on:
+      db: { condition: service_healthy }
+    restart: "no"
+
+  ingester:
+    <<: *app
+    container_name: ogn-ingester
+    command: ["ogn-livefeedlisten"]
+    environment:
+      <<: *app-env
+      OGN_HEARTBEAT_FILE: /tmp/ogn-heartbeat
+    depends_on:
+      db: { condition: service_healthy }
+      migrate: { condition: service_completed_successfully }
+    restart: unless-stopped
+    healthcheck:
+      # restart: unless-stopped only catches a process that has died. This
+      # catches one that is alive and connected but receiving nothing, which is
+      # the failure that loses data quietly. The heartbeat is touched on beacon
+      # receipt, so this stays green through a database outage - that is a
+      # different failure, and restarting would not fix it.
+      #
+      # $$ escapes compose interpolation so the shell sees a single $.
+      # Falling back to 0 makes a missing file read as infinitely stale, which
+      # is correct before the first beacon arrives; start_period covers startup.
+      test: ["CMD-SHELL", "test $$(( $$(date +%s) - $$(stat -c %Y /tmp/ogn-heartbeat 2>/dev/null || echo 0) )) -lt 300"]
+      interval: 60s
+      timeout: 5s
+      retries: 3
+      start_period: 120s
+
+  # No cron in a container, and no host cron either - this keeps the schedule
+  # inside the stack where it is visible. The sync is idempotent (it diffs by
+  # content hash), so the run at container start is harmless.
+  #
+  # A failure sleeps an hour rather than a day: the device database rate-limits,
+  # and returning 429 should not cost a full day's sync. It must not exit on
+  # failure either, or restart: unless-stopped would turn a rate limit into a
+  # tight restart loop against someone else's server.
+  ddb-sync:
+    <<: *app
+    container_name: ogn-ddb-sync
+    command:
+      - sh
+      - -c
+      - "while true; do if ogn-ddb-sync; then sleep 86400; else echo 'sync failed, retrying in 1h'; sleep 3600; fi; done"
+    depends_on:
+      db: { condition: service_healthy }
+      migrate: { condition: service_completed_successfully }
+    restart: unless-stopped
 
 volumes:
   ogn-data:

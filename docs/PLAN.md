@@ -133,13 +133,31 @@ needed for playback. A day of waiting beats a week of building against guesses.
 4. **Ingest hardening** — batch writes on a ~1s window (WAL/fsync pressure, not
    throughput), and a heartbeat the container healthcheck can read.
 
-## Phase 2 — Containerize capture
+## Phase 2 — Containerize capture ✅ COMPLETE
 
-Dockerfile for the ingester; `migrate` as a one-shot gating the ingester;
-`ddb-sync` on a daily timer; `restart: unless-stopped` throughout; healthchecks
-that detect *silent* failure (no rows written in N minutes), not just a dead
-process. Move the APRS filter to config so the bounding box can change without a
-rebuild. Create the read-only role the API will use.
+`docker compose up -d` is now the whole deployment: Postgres, then migrations as
+a one-shot the ingester waits on, then the ingester and a daily device-database
+sync. All verified running end to end.
+
+- ✅ **Single image** for every capture command, so they cannot drift apart.
+  Runs as a non-root uid. Python is pinned to the interpreter the image ships:
+  `requires-python` permitted 3.14, which uv resolved to, and `ogn-parser`
+  publishes cp314 wheels only for x86_64 — so an unpinned build failed on arm64
+  and would have *silently succeeded* on the x86_64 server, running a different
+  Python than local development.
+- ✅ **Migrations gate the ingester** via `service_completed_successfully`, so a
+  new ingester can never write against an old schema.
+- ✅ **Healthcheck on the heartbeat**, verified in all four states: fresh passes,
+  10-minute-stale fails, missing fails, and it recovers on its own.
+- ✅ **`ddb-sync` daily in-stack.** A failed sync waits an hour instead of
+  exiting, since with a restart policy exiting would turn the registry's HTTP 429
+  into a tight restart loop against someone else's server.
+- ✅ **Postgres bound to 127.0.0.1**, not `0.0.0.0` as before. The published port
+  exists for host tools; the API reaches the database over the compose network.
+- ✅ **Read-only role** (`ogn_readonly`), created `NOLOGIN` so no password lands
+  in git. Verified by `SET ROLE`: reads the hypertable through to its chunks,
+  and INSERT, DELETE and CREATE are all denied.
+- ✅ APRS filter already config-driven from Phase 0.
 
 ## Phase 3 — API
 
