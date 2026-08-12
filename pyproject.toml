@@ -6,11 +6,22 @@ readme = "README.md"
 requires-python = ">=3.13.13"
 dependencies = [
     "ogn-client>=2.0.0",
+    "psycopg[binary]>=3.2",
+    "python-dotenv>=1.0",
 ]
 
 [project.scripts]
 ogn-livefeedlisten = "ogn_utilities.ogn_live_feed_capture:main"
-ogn-devicedb-snapshot = "ogn_utilities.ogn_device_db_capture:main"
+ogn-ddb-sync = "ogn_utilities.ogn_device_db_capture:main"
+ogn-devicedb-snapshot = "ogn_utilities.ogn_device_db_capture:main"  # older name, kept working
+ogn-migrate = "ogn_utilities.migrate:main"
+ogn-stats = "ogn_utilities.stats:main"
+ogn-measure-storage = "ogn_utilities.measure:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0",
+]
 
 [build-system]
 requires = ["hatchling"]

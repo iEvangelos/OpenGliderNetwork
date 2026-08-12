@@ -1,10 +1,9 @@
 # docker-compose.yml - step 1: database only.
 #
-# The ingestion app isn't containerized yet (that's next). For now this
-# just brings up Postgres + PostGIS + TimescaleDB, applies db/schema.sql
-# on first boot, and persists data in a named volume. Run the Python
-# scripts on the host, pointed at localhost:${POSTGRES_PORT}, to test
-# against it.
+# The ingestion app isn't containerized yet (that's Phase 2). For now this
+# just brings up Postgres + PostGIS + TimescaleDB and persists data in a
+# named volume. Run `ogn-migrate` to create or update the schema, then run
+# the Python scripts on the host pointed at localhost:${POSTGRES_PORT}.
 #
 # Image: timescale/timescaledb-ha - bundles Postgres, PostGIS, and
 # TimescaleDB together (see https://github.com/timescale/timescaledb-docker-ha).
@@ -38,17 +37,21 @@ services:
       # this) so Docker seeds the new volume with the correct pre-existing
       # ownership instead of creating it blank as root.
       - ogn-data:/home/postgres/pgdata
-      # schema.sql only runs automatically the FIRST time the container
-      # starts against an empty volume (standard postgres image behavior -
-      # this image inherits it). If you change schema.sql after the volume
-      # already has data, you'll need to apply changes manually (psql) or
-      # wipe the volume and let it re-init.
-      - ./db/schema.sql:/docker-entrypoint-initdb.d/001_schema.sql:ro
+      # No /docker-entrypoint-initdb.d mount. That directory only runs against a
+      # brand new data directory, which makes it useless for evolving a database
+      # that already holds data. Schema is owned by db/migrations/ instead - run
+      # `ogn-migrate` (Phase 2 turns this into a one-shot compose service that
+      # gates the ingester).
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
       interval: 5s
       timeout: 5s
       retries: 10
+    logging:
+      # Without a cap, months of container logs fill the disk that Postgres is
+      # also writing to.
+      driver: json-file
+      options: { max-size: "50m", max-file: "5" }
 
 volumes:
   ogn-data:
