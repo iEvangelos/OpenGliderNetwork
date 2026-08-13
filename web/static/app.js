@@ -52,7 +52,17 @@ const TRAIL_COLOUR = "#8b949e";
 const ICON_SOURCES = {
   glider: "icons/glider-flat.svg",
   light: "icons/light-aircraft-flat.svg",
+  helicopter: "icons/helicopter-flat.svg",
+  // Named for the category rather than the airframe: OGN has one code for every
+  // jet and turboprop, so which drawing backs it is a presentation choice.
+  jet: "icons/a320-flat.svg",
 };
+
+// b777-flat.svg and da42-flat.svg are deliberately not registered. Nothing in
+// the feed can select them: one type code covers every jet, so a widebody is
+// indistinguishable from a narrowbody, and the twin's only plausible code -
+// drop plane - draws no traffic here at all. They are left in the repo for
+// whenever something can actually choose them.
 
 // Each icon is registered twice, once per state, because tinting at draw time
 // would need SDF images and SDF discards the outline that makes them legible.
@@ -69,8 +79,10 @@ const ICON_PIXELS = 128;
 const ICON_FOR_TYPE = {
   1: "glider",       // glider / motor glider
   2: "light",        // tow plane
+  3: "helicopter",   // helicopter / gyrocopter
   5: "light",        // drop plane
   8: "light",        // powered aircraft
+  9: "jet",          // jet / turboprop
 };
 const iconFor = (type) => ICON_FOR_TYPE[type] ?? "generic";
 
@@ -870,6 +882,17 @@ const callsignFor = (a) => a.registration || a.cn || a.address;
 const M_TO_FT = 3.28084;
 const KMH_TO_KT = 1 / 1.852;
 
+// Stands in wherever a figure is missing or not to be trusted. One form for
+// both, because the distinction the reader needs is "there is no usable number
+// here", not why - and a placeholder keeps the block's shape either way.
+const NO_VALUE = "---";
+
+// Above this an altitude is not a real one. Every outlier in capture sits at
+// roughly 215,000 ft - 65,535 m, a 16-bit wrap in some encoder upstream - while
+// the highest genuine traffic observed is around 45,000 ft. The whole band
+// between is empty, so this ceiling cannot clip a real return.
+const MAX_PLAUSIBLE_FT = 66000;
+
 /** Three-line track data block, after the radar convention: callsign, then
  *  altitude, then speed and heading.
  *
@@ -880,8 +903,11 @@ const KMH_TO_KT = 1 / 1.852;
 function labelFor(a) {
   // To the nearest ten feet. A metre of GPS noise is over three feet, so a
   // final digit would do nothing but flicker between polls.
-  const altitude = a.alt == null ? "—" : `${Math.round((a.alt * M_TO_FT) / 10) * 10}`;
-  const speed = a.speed == null ? null : `${Math.round(a.speed * KMH_TO_KT)}`;
+  const feet = a.alt == null ? null : Math.round((a.alt * M_TO_FT) / 10) * 10;
+  const altitude = feet == null || feet > MAX_PLAUSIBLE_FT ? NO_VALUE : `${feet}`;
+  // G for ground speed, which is what the feed actually carries: APRS reports
+  // course and speed over the ground, so this is never IAS or TAS.
+  const speed = a.speed == null ? null : `G${Math.round(a.speed * KMH_TO_KT)}`;
   // North is 360 rather than 000, which is how a heading is read aloud and
   // what the H-prefixed form implies.
   const heading = a.track == null
@@ -890,7 +916,7 @@ function labelFor(a) {
   return [
     callsignFor(a),
     altitude,
-    [speed, heading].filter(Boolean).join(" ") || "—",
+    [speed, heading].filter(Boolean).join(" ") || NO_VALUE,
   ].join("\n");
 }
 
