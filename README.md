@@ -288,7 +288,8 @@ blank canvas that looks like missing data.
 | `OGN_API_DB_USER` | `ogn_readonly` | Role the API connects as. |
 | `OGN_API_DB_PASSWORD` | — | Required by the API, no default and no fallback. |
 | `OGN_API_PORT` | `8000` | Host port for the API, bound to loopback. |
-| `OGN_WEB_PORT` | `8080` | Host port for the map, bound to loopback. |
+| `OGN_WEB_PORT` | `8080` | Host port for the map. |
+| `OGN_WEB_BIND` | `127.0.0.1` | Interface the map is published on. Set to the server's wireless address to expose it on that network. |
 | `OGN_LIVE_WINDOW_SECONDS` | `120` | How recently an aircraft must have been heard to count as live. |
 | `OGN_FLIGHT_GAP_MINUTES` | `10` | Silence after which a track is treated as a new flight. |
 | `OGN_MAX_PLAYBACK_DAYS` | `7` | Longest range `/playback` will accept. |

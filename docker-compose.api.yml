@@ -50,7 +50,16 @@ services:
     image: ogn-web:latest
     container_name: ogn-web
     ports:
-      - "127.0.0.1:${OGN_WEB_PORT:-8080}:8080"
+      # Loopback by default. Set OGN_WEB_BIND to the server's wireless address
+      # to publish the map on that network only - deliberately a specific
+      # interface rather than 0.0.0.0, because Docker's published ports bypass
+      # ufw (it writes its own iptables rules, evaluated first), so the bind
+      # address is the control that actually works.
+      #
+      # Only this port needs publishing. The API is reached through nginx's
+      # internal proxy over the Docker network, so it and Postgres stay on
+      # loopback whatever this is set to.
+      - "${OGN_WEB_BIND:-127.0.0.1}:${OGN_WEB_PORT:-8080}:8080"
     depends_on:
       api: { condition: service_healthy }
     restart: unless-stopped
