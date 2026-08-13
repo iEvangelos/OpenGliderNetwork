@@ -7,12 +7,38 @@ that loses data silently, and the one this file exists to make visible.
 
 import logging
 
+import pytest
+
+from ogn_utilities import ogn_live_feed_capture
 from ogn_utilities.ogn_live_feed_capture import (
     BeaconWriter,
     Heartbeat,
     IngestStats,
     process_beacon,
 )
+
+
+class FakeClock:
+    """Stands in for the module's `time` so the rate limiter can be driven.
+
+    Reading the real monotonic clock made the rate-limit test depend on how long
+    the machine had been awake: its zero is the boot (on macOS, the last wake),
+    so on a freshly woken laptop every reading is smaller than an hour-long
+    interval and the beat under test never happened.
+    """
+
+    def __init__(self, now: float = 0.0) -> None:
+        self.now = now
+
+    def monotonic(self) -> float:
+        return self.now
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    fake = FakeClock()
+    monkeypatch.setattr(ogn_live_feed_capture, "time", fake)
+    return fake
 
 
 def test_disabled_when_no_path_configured():
@@ -26,7 +52,19 @@ def test_beat_creates_the_file(tmp_path):
     assert path.exists()
 
 
-def test_beat_is_rate_limited(tmp_path):
+def test_first_beat_is_never_rate_limited(tmp_path, clock):
+    """The clock reads near zero right after boot, which is not "just beaten".
+
+    A container starting on a freshly booted host would otherwise write no
+    heartbeat at all for its first `interval` seconds, while the healthcheck is
+    already reading a file that isn't there.
+    """
+    path = tmp_path / "beat"
+    Heartbeat(str(path), interval=3600).beat()
+    assert path.exists()
+
+
+def test_beat_is_rate_limited(tmp_path, clock):
     """At ~50 beacons/s an untimed touch is 50 filesystem writes a second."""
     path = tmp_path / "beat"
     heartbeat = Heartbeat(str(path), interval=3600)
@@ -34,12 +72,13 @@ def test_beat_is_rate_limited(tmp_path):
     first = path.stat().st_mtime_ns
 
     path.unlink()
+    clock.now += 3599
     for _ in range(100):
         heartbeat.beat()
     # Nothing was written again inside the interval, so the file stays gone.
     assert not path.exists()
 
-    heartbeat.interval = 0
+    clock.now += 1  # interval elapsed
     heartbeat.beat()
     assert path.exists()
     assert path.stat().st_mtime_ns >= first

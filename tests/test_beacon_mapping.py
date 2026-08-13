@@ -276,10 +276,20 @@ class RecordingConnection:
         return RecordingCursor(self.calls)
 
 
+# Receipt time for the replayed fixtures, an hour or so after the APRS clock they
+# carry. Left to itself parse() dates a packet's HHMMSS against "now", so before
+# 10:50 UTC the receiver fixture's 105025h arrives from the future, gets clamped
+# to receipt time, and the beacon-time/receipt-time distinction this section is
+# about disappears. Pinning the reference makes the two unambiguously different.
+# use_server_timestamp=False matters: with it on, parse() overwrites the
+# reference with the server clock (or "now") and ignores what it was passed.
+RECEIVED_AT = datetime(2026, 8, 11, 12, 0, 0, tzinfo=timezone.utc)
+
+
 def write_capturing_sql(raw: str) -> list[tuple[str, dict]]:
     writer = BeaconWriter(IngestStats())
     writer._conn = RecordingConnection()
-    writer.write(parse(raw))
+    writer.write(parse(raw, reference_timestamp=RECEIVED_AT, use_server_timestamp=False))
     return writer._conn.calls
 
 
@@ -293,7 +303,10 @@ def test_receiver_last_seen_uses_receipt_time_not_beacon_time(raw_beacons):
     upserts = [params for sql, params in calls if "INSERT INTO receivers" in sql]
     assert len(upserts) == 1
     positions = [params for sql, params in calls if "INTO aircraft_positions" in sql]
-    assert upserts[0]["seen_at"] == positions[0]["received_at"]
+    # The fixture is a station heard at RECEIVED_AT replaying a beacon its own
+    # clock stamped 105025h, 1h09m earlier.
+    assert positions[0]["time"] == RECEIVED_AT - timedelta(hours=1, minutes=9, seconds=35)
+    assert upserts[0]["seen_at"] == RECEIVED_AT == positions[0]["received_at"]
     # And specifically NOT the beacon's own timestamp, which is what was wrong.
     assert upserts[0]["seen_at"] != positions[0]["time"]
 

@@ -151,14 +151,18 @@ class Heartbeat:
     def __init__(self, path: str | None, interval: float = HEARTBEAT_INTERVAL) -> None:
         self.path = Path(path) if path else None
         self.interval = interval
-        self._last = 0.0
+        # None, not 0.0: time.monotonic()'s zero is the boot (on macOS, the last
+        # wake), so a 0.0 sentinel reads as "beaten at boot" and swallows every
+        # beat for the first `interval` seconds of uptime - exactly when the
+        # first beacon arrives, and exactly when a healthcheck starts looking.
+        self._last: float | None = None
         self._warned = False
 
     def beat(self) -> None:
         if self.path is None:
             return
         now = time.monotonic()
-        if now - self._last < self.interval:
+        if self._last is not None and now - self._last < self.interval:
             return
         self._last = now
         try:
