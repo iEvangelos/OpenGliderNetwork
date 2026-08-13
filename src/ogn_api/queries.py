@@ -204,8 +204,14 @@ PLAYBACK_SQL = f"""
     LIMIT %(limit)s
 """
 
+# DISTINCT ON (p.time) is the single-address form of DEDUPE_ORDER: one fix can
+# only be at one place, so two rows sharing an address and a time are the same
+# transmission heard twice. Measured duplication on this capture runs from 1.0x
+# to 3.55x per aircraft, so undeduplicated the LIMIT can spend two thirds of a
+# track's budget redrawing the same points.
 AIRCRAFT_SQL = f"""
-    SELECT p.time, p.latitude, p.longitude, p.altitude, p.track, p.ground_speed,
+    SELECT DISTINCT ON (p.time)
+           p.time, p.latitude, p.longitude, p.altitude, p.track, p.ground_speed,
            p.climb_rate, p.receiver_name, p.beacon_type,
            {RESOLVED_AIRCRAFT_TYPE},
            {SOURCE_EXPR},
@@ -215,7 +221,7 @@ AIRCRAFT_SQL = f"""
     WHERE p.address = %(address)s
       AND p.time >= %(start)s AND p.time < %(end)s
       AND {PRIVACY_FILTER}
-    ORDER BY p.time DESC
+    ORDER BY p.time DESC, p.signal_quality DESC NULLS LAST
     LIMIT %(limit)s
 """
 

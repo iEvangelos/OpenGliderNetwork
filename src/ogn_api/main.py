@@ -259,13 +259,21 @@ def aircraft(
             "address": normalised,
             "start": end - timedelta(hours=hours),
             "end": end,
-            "limit": limit,
+            # One over the limit, so hitting it is distinguishable from landing
+            # exactly on it.
+            "limit": limit + 1,
         },
     )
     if not rows:
         # Also the response when an aircraft has opted out of tracking - the
         # API deliberately does not distinguish "unknown" from "hidden".
         raise HTTPException(status_code=404, detail="no visible positions for this address")
+
+    # Newest first, so the clipped end is the oldest history rather than the
+    # current position - a caller drawing a track loses its start, not its head.
+    truncated = len(rows) > limit
+    if truncated:
+        rows = rows[:limit]
 
     newest = rows[0]
     return {
@@ -276,6 +284,9 @@ def aircraft(
         "identified": newest["identified"],
         "count": len(rows),
         "positions": rows,
+        # Never silently clipped: a caller must be able to tell a truncated
+        # track from a real one.
+        "truncated": truncated,
     }
 
 

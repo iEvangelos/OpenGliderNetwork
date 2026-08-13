@@ -107,6 +107,17 @@ def test_playback_deduplicates_preferring_strongest_signal():
     assert "signal_quality DESC NULLS LAST" in queries.PLAYBACK_SQL
 
 
+def test_single_aircraft_history_deduplicates():
+    """Duplicates cost track length, not just bytes.
+
+    The rows are LIMITed, so with duplication measured up to 3.55x on this
+    capture an undeduplicated query spends most of its budget redrawing points
+    it already has and the track stops short of where the flight began.
+    """
+    assert "DISTINCT ON (p.time)" in queries.AIRCRAFT_SQL
+    assert "signal_quality DESC NULLS LAST" in queries.AIRCRAFT_SQL
+
+
 # --------------------------------------------------------------------------
 # Live endpoint against real data
 # --------------------------------------------------------------------------
@@ -302,6 +313,43 @@ def test_flight_segmentation_splits_on_a_gap(client):
             assert later - earlier <= gap, (
                 f"{track['address']} has a {later - earlier} hole inside one flight"
             )
+
+
+# --------------------------------------------------------------------------
+# Single-aircraft history
+# --------------------------------------------------------------------------
+
+def test_history_holds_one_position_per_instant(client):
+    """The map draws this as a line, so a repeated fix is a doubled-back vertex."""
+    live = client.get("/live").json()["aircraft"]
+    if not live:
+        pytest.skip("nothing airborne right now")
+
+    for aircraft in live[:5]:
+        body = client.get(f"/aircraft/{aircraft['address']}", params={"hours": 6}).json()
+        times = [p["time"] for p in body["positions"]]
+        assert len(times) == len(set(times)), f"{aircraft['address']} repeats a fix"
+        # Newest first, so a truncated response keeps the head of the track.
+        assert times == sorted(times, reverse=True)
+
+
+def test_history_truncation_is_reported(client):
+    """A clipped track must not be mistakeable for a short flight."""
+    live = client.get("/live").json()["aircraft"]
+    if not live:
+        pytest.skip("nothing airborne right now")
+
+    address = live[0]["address"]
+    whole = client.get(f"/aircraft/{address}", params={"hours": 6, "limit": 50000}).json()
+    assert whole["truncated"] is False
+    if whole["count"] < 2:
+        pytest.skip(f"{address} has only just appeared")
+
+    clipped = client.get(f"/aircraft/{address}", params={"hours": 6, "limit": 1}).json()
+    assert clipped["count"] == 1
+    assert clipped["truncated"] is True
+    # The kept end is the newest, so a truncated track still reaches the aircraft.
+    assert clipped["positions"][0]["time"] == whole["positions"][0]["time"]
 
 
 # --------------------------------------------------------------------------

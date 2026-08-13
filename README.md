@@ -209,11 +209,35 @@ where known, then competition number, then the hex device address. A bare
 address is not an identity, so it is rendered dimmer rather than competing with
 real registrations for attention. Clicking one shows altitude, ground speed,
 heading, climb rate, type and the identity it held at that moment. Ground
-stations are circles, green when heard recently. Trails show the last five
-minutes.
+stations are circles, green when heard recently.
 
 Settlement and POI names are hidden from the basemap so labels do not compete
 with traffic; country and coastline detail stays for orientation.
+
+### History
+
+Every aircraft trails six faint breadcrumbs, shrinking and fading with age, so
+direction of travel is readable without selecting anything. They are spaced 15
+seconds apart rather than one per fix: beacons arrive every second or two, and
+six consecutive ones would sit inside the icon at any usable zoom. Live has no
+history of its own — `/live` is one position per aircraft — so they accumulate
+across polls and an aircraft that has just appeared grows its tail over the
+following minute and a half. Playback takes them from the loaded fixes, so they
+are there immediately.
+
+Selecting an aircraft draws its whole current flight as a bright line over a
+dark casing, which is what keeps it followable where it crosses other traffic.
+Live fetches six hours of history from `/aircraft/{address}` and cuts it back to
+the last unbroken run of positions — without that the line would run a straight
+leg back to wherever the aircraft last landed — then extends it as new fixes
+arrive. Playback already holds every position it can show, so it draws from
+memory. If the point limit clipped the history before take-off, the details
+panel says so; the toast is not used for this, because the live poll clears
+toasts every few seconds and a warning that vanishes is worse than none.
+
+The **Trails** toggle covers the breadcrumbs and the five-minute playback
+trails. A selected aircraft's path is not a trail in that sense — it is on
+screen because it was asked for, so it stays until the aircraft is deselected.
 
 ### Filters
 
@@ -226,8 +250,9 @@ repaint rather than a re-render:
   PilotAware, SafeSky, FANET and the rest.
 
 Each panel shows a live count per option against the current data, so it is
-clear what hiding one would cost. Filters apply to trails as well, or a hidden
-aircraft would leave its trail drawn behind it.
+clear what hiding one would cost. Filters apply to everything an aircraft draws
+— trails, breadcrumbs and flight path — not just its icon, or hiding a category
+would leave its history drawn across the map.
 
 Source is derived by the API from `dstcall`, not from `beacon_type`. The parser
 collapses ADS-B, ADS-L and plain APRS all into `beacon_type = 'unknown'` — in a

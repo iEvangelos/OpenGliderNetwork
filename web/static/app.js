@@ -19,6 +19,26 @@ const LIVE_POLL_MS = 3000;
 const TRAIL_MS = 5 * 60 * 1000;      // how much history to draw behind an aircraft
 const FIT_PADDING = 60;
 
+// Breadcrumbs behind every aircraft, giving direction of travel at a glance
+// without a line per aircraft turning the map into a ball of wool.
+const TRAIL_DOTS = 6;
+
+// Dots are spaced by time, not by fix. Beacons arrive every second or two, so
+// six consecutive ones would sit inside the icon at any usable zoom; at 15s
+// apart the six span 90 seconds, which is a visible tail on a circuit.
+const TRAIL_DOT_SPACING_MS = 15000;
+
+// History window for the selected aircraft's track. Long enough for a soaring
+// flight; the response is then cut back to the current flight, so asking for
+// more than was flown costs nothing on screen.
+const TRACK_HOURS = 6;
+const TRACK_POINT_LIMIT = 10000;
+
+// Gap after which the track is a previous flight rather than this one. Matches
+// the API's own segmentation default (OGN_FLIGHT_GAP_MINUTES), so the line
+// breaks in the same places playback does.
+const TRACK_GAP_MS = 10 * 60 * 1000;
+
 // One colour for every aircraft; altitude is in the details panel instead.
 const AIRCRAFT_COLOUR = "#e6edf3";
 const SELECTED_COLOUR = "#ffd166";
@@ -82,6 +102,11 @@ const state = {
   selected: null,           // address
   lastFrame: 0,
   fitted: false,
+  // Live has no history of its own - /live is one position per aircraft - so
+  // the breadcrumbs are accumulated here across polls, keyed by address.
+  history: new Map(),
+  track: null,              // { address, coords, lastMs } for the selected aircraft
+  trackRequest: 0,          // fetch generation, so a slow reply cannot overwrite a newer one
   // Empty set means "no restriction". Storing exclusions rather than
   // inclusions means a source that appears for the first time is visible by
   // default instead of silently hidden.
@@ -122,11 +147,33 @@ map.on("load", async () => {
     type: "line",
     source: "trails",
     layout: { "line-cap": "round", "line-join": "round" },
+    // Uniformly faint. The selected aircraft is drawn by the track layers
+    // instead, which carry its whole flight rather than the trail window.
     paint: {
-      "line-color": ["case", selectedFilter(), SELECTED_COLOUR, TRAIL_COLOUR],
-      "line-width": ["case", selectedFilter(), 3, 1.4],
-      "line-opacity": ["case", selectedFilter(), 0.95, 0.4],
+      "line-color": TRAIL_COLOUR,
+      "line-width": 1.4,
+      "line-opacity": 0.4,
     },
+  });
+
+  // The selected aircraft's flight path, in two layers: a dark casing under a
+  // bright line. Without the casing the track disappears wherever it crosses
+  // another aircraft's trail or a pale patch of basemap, which is exactly
+  // where a reader is trying to follow it.
+  map.addSource("track", emptySource());
+  map.addLayer({
+    id: "track-casing",
+    type: "line",
+    source: "track",
+    layout: { "line-cap": "round", "line-join": "round" },
+    paint: { "line-color": "#0d1117", "line-width": 5, "line-opacity": 0.55 },
+  });
+  map.addLayer({
+    id: "track",
+    type: "line",
+    source: "track",
+    layout: { "line-cap": "round", "line-join": "round" },
+    paint: { "line-color": SELECTED_COLOUR, "line-width": 2.2, "line-opacity": 0.95 },
   });
 
   map.addSource("receivers", emptySource());
@@ -140,6 +187,35 @@ map.on("load", async () => {
       "circle-opacity": 0.85,
       "circle-stroke-width": 1,
       "circle-stroke-color": "#0d1117",
+    },
+  });
+
+  // Above the receivers so an aircraft's own history is never buried under a
+  // ground station, but below the icons so a dot never sits on top of one.
+  map.addSource("trail-dots", emptySource());
+  map.addLayer({
+    id: "trail-dots",
+    type: "circle",
+    source: "trail-dots",
+    paint: {
+      // Two gradients at once: dots shrink and fade with age, so the tail
+      // reads as motion rather than as a row of identical markers, and the
+      // whole set shrinks at low zoom where hundreds of aircraft would
+      // otherwise merge into speckle. `age` is 1 for the dot nearest the
+      // aircraft, counting back.
+      "circle-radius": [
+        "interpolate", ["linear"], ["zoom"],
+        6, ["interpolate", ["linear"], ["get", "age"], 1, 1.6, TRAIL_DOTS, 1.0],
+        12, ["interpolate", ["linear"], ["get", "age"], 1, 3.0, TRAIL_DOTS, 1.8],
+      ],
+      "circle-color": ["case", selectedFilter(), SELECTED_COLOUR, TRAIL_COLOUR],
+      // Deliberately weak. These sit behind every aircraft on the map at once,
+      // so anything more assertive competes with the aircraft themselves. The
+      // oldest dot still has to be visible though - a tail that fades to
+      // nothing reads as three dots, not six.
+      "circle-opacity": [
+        "interpolate", ["linear"], ["get", "age"], 1, 0.55, TRAIL_DOTS, 0.22,
+      ],
     },
   });
 
@@ -162,6 +238,11 @@ map.on("load", async () => {
       "text-size": 11,
       "text-offset": [0, 1.2],
       "text-anchor": "top",
+      // The three lines of the data block are one object, not three labels
+      // that happen to be stacked: ragged centring and default leading would
+      // read as the latter.
+      "text-justify": "left",
+      "text-line-height": 1.1,
       "text-allow-overlap": false,
       "text-optional": true,
     },
@@ -345,6 +426,7 @@ async function pollLive() {
   try {
     const [live, health] = await Promise.all([api("/live"), api("/health")]);
     state.live = live;
+    recordHistory(live.aircraft);
     setStatus(
       health.ingest_stalled
         ? `ingest stalled (${health.data_age_seconds}s)`
@@ -352,7 +434,9 @@ async function pollLive() {
       health.ingest_stalled ? "stalled" : ""
     );
     if (state.mode === "live") {
-      renderAircraft(live.aircraft.map(toStateFromLive));
+      const aircraft = live.aircraft.map(toStateFromLive);
+      renderAircraft(aircraft);
+      extendTrack(aircraft);
       maybeFit(live.aircraft);
     }
     clearError();
@@ -368,7 +452,172 @@ const toStateFromLive = (a) => ({
   registration: a.registration, cn: a.competition_number,
   model: a.aircraft_model, identified: a.identified,
   type: a.aircraft_type, source: a.source, time: a.time,
+  dots: liveDots(a.address, a.time),
 });
+
+/** Accumulate breadcrumbs from the poll stream.
+ *
+ * Polling runs faster than the dot spacing and the feed repeats a fix until a
+ * new one arrives, so most polls add nothing; a position is only kept once it
+ * is far enough behind the last kept one to be a distinguishable dot.
+ */
+function recordHistory(list) {
+  for (const a of list) {
+    if (a.latitude == null || a.longitude == null) continue;
+    const ms = Date.parse(a.time);
+    if (Number.isNaN(ms)) continue;
+
+    let dots = state.history.get(a.address);
+    if (!dots) state.history.set(a.address, (dots = []));
+    const newest = dots[dots.length - 1];
+    if (newest && ms - newest.ms < TRAIL_DOT_SPACING_MS) continue;
+
+    dots.push({ lon: a.longitude, lat: a.latitude, ms });
+    // One spare: the newest entry is usually the aircraft's current position
+    // and gets dropped at render time, so the tail would otherwise flicker
+    // between five and six dots.
+    if (dots.length > TRAIL_DOTS + 1) dots.shift();
+  }
+
+  // An address that has left /live has been silent for longer than the live
+  // window, so its breadcrumbs are stale and it is off the map anyway. Dropping
+  // them here is also what keeps this map from growing all day.
+  const present = new Set(list.map((a) => a.address));
+  for (const address of state.history.keys()) {
+    if (!present.has(address)) state.history.delete(address);
+  }
+}
+
+/** Breadcrumbs for one aircraft, oldest first, excluding where it is now. */
+function liveDots(address, time) {
+  const dots = state.history.get(address);
+  if (!dots) return [];
+  const now = Date.parse(time);
+  return dots
+    .filter((d) => d.ms !== now)
+    .slice(-TRAIL_DOTS)
+    .map((d) => [d.lon, d.lat]);
+}
+
+/* ----------------------------------------------------------------- track -- */
+
+/** Draw the selected aircraft's flight path, or clear it when passed nothing.
+ *
+ * Carries the aircraft's type and source so the layer filters reach it too;
+ * without them, hiding a category would leave the path of the aircraft that
+ * just disappeared still drawn across the map.
+ */
+function drawTrack(coords, aircraft = {}) {
+  map.getSource("track")?.setData({
+    type: "FeatureCollection",
+    features: coords && coords.length > 1
+      ? [{
+          type: "Feature",
+          geometry: { type: "LineString", coordinates: coords },
+          properties: { type: aircraft.type ?? 0, source: aircraft.source ?? "Other" },
+        }]
+      : [],
+  });
+}
+
+/** Fetch and draw where the selected aircraft has been.
+ *
+ * Live mode holds no history beyond the breadcrumbs accumulated since the page
+ * opened, so the path comes from the database. It is fetched per selection
+ * rather than kept for every aircraft: one track is a few hundred kilobytes,
+ * and doing it for two hundred aircraft at once would be neither affordable
+ * nor readable.
+ */
+async function loadTrack(address) {
+  const request = ++state.trackRequest;
+  try {
+    const data = await api(
+      `/aircraft/${encodeURIComponent(address)}` +
+      `?hours=${TRACK_HOURS}&limit=${TRACK_POINT_LIMIT}`
+    );
+    // A reply that arrives after the user has clicked elsewhere must not draw
+    // over the aircraft they are now looking at.
+    if (request !== state.trackRequest) return;
+
+    const points = data.positions
+      .filter((p) => p.latitude != null && p.longitude != null)
+      .map((p) => ({ lon: p.longitude, lat: p.latitude, ms: Date.parse(p.time) }))
+      .reverse();  // the API returns newest first; a line needs oldest first
+
+    const newest = data.positions[0] ?? {};
+    const flight = currentFlight(points);
+    state.track = {
+      address,
+      coords: flight.map((p) => [p.lon, p.lat]),
+      lastMs: flight.length ? flight[flight.length - 1].ms : null,
+      type: newest.aircraft_type,
+      source: newest.source,
+    };
+    drawTrack(state.track.coords, state.track);
+
+    // Only worth saying when the cut lands inside the flight being drawn: a
+    // truncated response whose oldest points belong to an earlier flight has
+    // lost nothing the map was going to show. Said in the panel rather than as
+    // a toast, because the live poll clears toasts every few seconds and a
+    // warning that vanishes is worse than none.
+    setTrackNote(
+      data.truncated && flight.length === points.length
+        ? "Path starts at the point limit, not at take-off."
+        : null
+    );
+  } catch (e) {
+    // Not worth a toast: the aircraft is still on the map with its
+    // breadcrumbs, only the full path is missing.
+    console.warn(`track for ${address} unavailable`, e);
+  }
+}
+
+/** The most recent unbroken run of positions.
+ *
+ * The request covers hours, which for a busy day is several flights. Drawing
+ * them as one line would run a straight leg back across the county to wherever
+ * the aircraft last landed.
+ */
+function currentFlight(points) {
+  let start = 0;
+  for (let i = 1; i < points.length; i++) {
+    if (points[i].ms - points[i - 1].ms > TRACK_GAP_MS) start = i;
+  }
+  return points.slice(start);
+}
+
+/** Keep the drawn path attached to the aircraft as new fixes arrive.
+ *
+ * Without this the line would stop wherever the aircraft was when it was
+ * selected and drift further behind on every poll.
+ */
+function extendTrack(list) {
+  const track = state.track;
+  if (!track) return;
+  const aircraft = list.find((a) => a.address === track.address);
+  if (!aircraft || aircraft.lat == null || aircraft.lon == null) return;
+
+  const ms = Date.parse(aircraft.time);
+  if (Number.isNaN(ms) || (track.lastMs != null && ms <= track.lastMs)) return;
+
+  // Coming back after a long silence is a new flight, and joining it to the
+  // old one would draw a leg back to wherever the aircraft last landed - the
+  // same rule the loaded history is segmented by.
+  if (track.lastMs != null && ms - track.lastMs > TRACK_GAP_MS) {
+    track.coords = [];
+    setTrackNote(null);
+  }
+  track.coords.push([aircraft.lon, aircraft.lat]);
+  track.lastMs = ms;
+  drawTrack(track.coords, track);
+}
+
+/** A caveat about the drawn path, shown with the aircraft it belongs to. */
+function setTrackNote(text) {
+  const note = $("d-note");
+  note.textContent = text ?? "";
+  note.toggleAttribute("hidden", !text);
+}
 
 /* -------------------------------------------------------------- playback -- */
 
@@ -454,12 +703,30 @@ function lerpAngle(a, b, f) {
   return (a + delta * f + 360) % 360;
 }
 
+/** Breadcrumbs for a playback track at time `t`, oldest first.
+ *
+ * Same spacing rule as live, applied to the loaded fixes instead of the poll
+ * stream, so the tail behind an aircraft means the same thing in both modes
+ * regardless of the resolution the server chose for the range.
+ */
+function playbackDots(track, t) {
+  const dots = [];
+  let before = t;
+  for (let i = track.times.length - 1; i >= 0 && dots.length < TRAIL_DOTS; i--) {
+    if (track.times[i] > before - TRAIL_DOT_SPACING_MS) continue;
+    dots.push([track.points[i].lon, track.points[i].lat]);
+    before = track.times[i];
+  }
+  return dots.reverse();
+}
+
 function renderPlaybackFrame() {
   const pb = state.playback;
   if (!pb) return;
 
   const aircraft = [];
   const trails = [];
+  let selectedCoords = null, selectedTrack = null;
   for (const track of pb.tracks) {
     const at = positionAt(track, state.clock);
     if (!at) continue;
@@ -471,7 +738,19 @@ function renderPlaybackFrame() {
       model: track.aircraft_model, identified: track.identified,
       type: track.aircraft_type, source: track.source,
       time: new Date(state.clock).toISOString(),
+      dots: playbackDots(track, state.clock),
     });
+
+    // An address can hold several flights in one range, but only the flight
+    // that spans the clock has a position, so this picks the right one.
+    if (track.address === state.selected) {
+      selectedCoords = [];
+      for (let i = 0; i < track.times.length && track.times[i] <= state.clock; i++) {
+        selectedCoords.push([track.points[i].lon, track.points[i].lat]);
+      }
+      selectedCoords.push([at.lon, at.lat]);
+      selectedTrack = { type: track.aircraft_type, source: track.source };
+    }
 
     if ($("show-trails").checked) {
       const since = state.clock - TRAIL_MS;
@@ -496,6 +775,7 @@ function renderPlaybackFrame() {
 
   renderAircraft(aircraft);
   map.getSource("trails")?.setData({ type: "FeatureCollection", features: trails });
+  drawTrack(selectedCoords, selectedTrack ?? {});
 
   const progress = (state.clock - pb.startMs) / (pb.endMs - pb.startMs);
   $("scrub").value = String(Math.round(progress * 1000));
@@ -541,17 +821,78 @@ function renderAircraft(list) {
       },
     })),
   });
+  renderTrailDots(list);
   if (state.selected) {
     const chosen = list.find((a) => a.address === state.selected);
     if (chosen) showDetails(chosen);
   }
 }
 
+/** One feature per breadcrumb.
+ *
+ * Points rather than a line per aircraft: at a few hundred aircraft the lines
+ * overlap into a mat that hides the aircraft they belong to, whereas separated
+ * dots stay legible because most of what is behind them is still visible.
+ */
+function renderTrailDots(list) {
+  const features = [];
+  if ($("show-trails").checked) {
+    for (const a of list) {
+      const dots = a.dots ?? [];
+      for (let i = 0; i < dots.length; i++) {
+        features.push({
+          type: "Feature",
+          geometry: { type: "Point", coordinates: dots[i] },
+          properties: {
+            address: a.address,
+            // Counted back from the aircraft, so the fade does not depend on
+            // how many dots an aircraft has managed to collect yet.
+            age: dots.length - i,
+            type: a.type ?? 0,
+            source: a.source ?? "Other",
+          },
+        });
+      }
+    }
+  }
+  map.getSource("trail-dots")?.setData({ type: "FeatureCollection", features });
+}
+
 // Registration first: it is the identity most people recognise. Competition
 // number is a fallback for gliders that have one but no registration on file,
 // and the hex device address is the last resort - rendered dimmer, since it is
 // an identifier rather than an identity.
-const labelFor = (a) => a.registration || a.cn || a.address;
+const callsignFor = (a) => a.registration || a.cn || a.address;
+
+// The feed carries metres and km/h. The block reads in the units the aircraft
+// is actually flown in, so the numbers line up with an altimeter and an ASI
+// instead of needing conversion in the head.
+const M_TO_FT = 3.28084;
+const KMH_TO_KT = 1 / 1.852;
+
+/** Three-line track data block, after the radar convention: callsign, then
+ *  altitude, then speed and heading.
+ *
+ *  All three lines are always present, placeholder included, so the block keeps
+ *  a constant shape: a missing altitude reads as missing rather than letting
+ *  the speed shift up into its line and be misread as one.
+ */
+function labelFor(a) {
+  // To the nearest ten feet. A metre of GPS noise is over three feet, so a
+  // final digit would do nothing but flicker between polls.
+  const altitude = a.alt == null ? "—" : `${Math.round((a.alt * M_TO_FT) / 10) * 10}`;
+  const speed = a.speed == null ? null : `${Math.round(a.speed * KMH_TO_KT)}`;
+  // North is 360 rather than 000, which is how a heading is read aloud and
+  // what the H-prefixed form implies.
+  const heading = a.track == null
+    ? null
+    : `H${String(((Math.round(a.track) % 360) + 360) % 360 || 360).padStart(3, "0")}`;
+  return [
+    callsignFor(a),
+    altitude,
+    [speed, heading].filter(Boolean).join(" ") || "—",
+  ].join("\n");
+}
 
 function select(address) {
   state.selected = address;
@@ -560,11 +901,21 @@ function select(address) {
   map.setLayoutProperty("aircraft", "icon-image",
     ["concat", ["get", "icon"], ["case", filter, "-selected", ""]]);
   map.setPaintProperty("aircraft", "text-color", ["case", filter, SELECTED_COLOUR, "#e6edf3"]);
-  map.setPaintProperty("trails", "line-color", ["case", filter, SELECTED_COLOUR, TRAIL_COLOUR]);
-  map.setPaintProperty("trails", "line-width", ["case", filter, 3, 1.4]);
-  map.setPaintProperty("trails", "line-opacity", ["case", filter, 0.95, 0.4]);
+  map.setPaintProperty("trail-dots", "circle-color", ["case", filter, SELECTED_COLOUR, TRAIL_COLOUR]);
+
+  // Abandon whatever the previous selection was showing before anything is
+  // fetched, so the old path never lingers over the new aircraft.
+  state.trackRequest++;
+  state.track = null;
+  drawTrack(null);
+  setTrackNote(null);
 
   if (!address) return $("details").setAttribute("hidden", "");
+  // Playback already holds every position it can show, so its path is drawn
+  // from memory on the next frame; live has to go and ask for one.
+  if (state.mode === "live") loadTrack(address);
+  else renderPlaybackFrame();
+
   const source = state.mode === "live"
     ? (state.live?.aircraft ?? []).map(toStateFromLive)
     : currentPlaybackStates();
@@ -588,7 +939,7 @@ function currentPlaybackStates() {
 
 function showDetails(a) {
   $("details").removeAttribute("hidden");
-  $("d-title").textContent = a.registration || a.cn || a.address;
+  $("d-title").textContent = callsignFor(a);
   $("d-subtitle").textContent = a.identified === false
     ? "identity withheld"
     : [a.model, a.cn && `CN ${a.cn}`].filter(Boolean).join(" · ") || "unidentified";
@@ -669,8 +1020,10 @@ function fillPanel(container, entries, hidden, kind) {
 
 /** Filters run as MapLibre layer expressions rather than by rebuilding the
  *  feature list, so toggling one costs a repaint and not a re-render of every
- *  track. Applied to trails as well, or a hidden aircraft would leave its trail
- *  drawn behind it. */
+ *  track. Applied to everything an aircraft draws, not just its icon, or hiding
+ *  a category would leave its trails, breadcrumbs and paths behind. */
+const FILTERED_LAYERS = ["aircraft", "trails", "trail-dots", "track", "track-casing"];
+
 function applyFilters() {
   const clauses = ["all"];
   if (state.hiddenTypes.size) {
@@ -680,7 +1033,7 @@ function applyFilters() {
     clauses.push(["!", ["in", ["get", "source"], ["literal", [...state.hiddenSources]]]]);
   }
   const expression = clauses.length > 1 ? clauses : null;
-  for (const layer of ["aircraft", "trails"]) {
+  for (const layer of FILTERED_LAYERS) {
     if (map.getLayer(layer)) map.setFilter(layer, expression);
   }
   updateFilterBadges();
@@ -742,6 +1095,11 @@ function setMode(mode) {
   $("transport").hidden = mode !== "playback";
   state.fitted = false;
   select(null);
+
+  // Breadcrumbs collected before the switch describe a different moment in
+  // time; kept, they would join to the new positions as one continuous tail.
+  state.history.clear();
+  map.getSource("trail-dots")?.setData({ type: "FeatureCollection", features: [] });
 
   if (mode === "live") {
     state.playing = false;
@@ -824,9 +1182,13 @@ $("scrub").oninput = (e) => {
 $("show-receivers").onchange = (e) =>
   map.setLayoutProperty("receivers", "visibility", e.target.checked ? "visible" : "none");
 
+// Covers the breadcrumbs and the playback trails. The selected aircraft's path
+// is not a trail in this sense - it is there because it was asked for, so it
+// stays until the aircraft is deselected.
 $("show-trails").onchange = (e) => {
+  if (state.mode === "playback") return renderPlaybackFrame();
   if (!e.target.checked) map.getSource("trails")?.setData({ type: "FeatureCollection", features: [] });
-  else if (state.mode === "playback") renderPlaybackFrame();
+  if (state.live) renderAircraft(state.live.aircraft.map(toStateFromLive));
 };
 
 document.addEventListener("keydown", (e) => {
