@@ -28,6 +28,7 @@ ogn-livefeedlisten = "ogn_utilities.ogn_live_feed_capture:main"
 ogn-ddb-sync = "ogn_utilities.ogn_device_db_capture:main"
 ogn-devicedb-snapshot = "ogn_utilities.ogn_device_db_capture:main"  # older name, kept working
 ogn-migrate = "ogn_utilities.migrate:main"
+ogn-airspace = "ogn_utilities.aixm_airspace:main"
 ogn-stats = "ogn_utilities.stats:main"
 ogn-measure-storage = "ogn_utilities.measure:main"
 

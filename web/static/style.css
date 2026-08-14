@@ -166,14 +166,27 @@ input[type="datetime-local"] {
 }
 .filter-options label.empty { color: var(--muted); }
 
+/* Only meaningful under the radar theme - dark always shows the basemap at
+   full strength, so this stays hidden there (toggled in JS). */
+.basemap-controls {
+  display: flex; align-items: center; gap: 8px;
+  margin-top: 6px; padding: 8px 5px 0;
+  border-top: 1px solid var(--border);
+}
+.basemap-controls input[type="range"] { flex: 1; accent-color: var(--accent); }
+.basemap-controls input[type="range"]:disabled { opacity: .4; }
+
 /* ---- legend ---- */
 
+/* Collapsed to a single button by default. The key is a thing you consult once
+   and then stop needing, so it earns its space only while it is open. */
 #legend {
   position: absolute;
   bottom: 12px; left: 12px;
-  display: flex; align-items: center; gap: 4px;
-  padding: 6px 10px;
+  display: flex; align-items: center; gap: 8px;
+  padding: 5px 8px;
   background: var(--panel);
+  backdrop-filter: blur(8px);
   border: 1px solid var(--border);
   border-radius: 8px;
   font-size: 11px;
@@ -181,14 +194,44 @@ input[type="datetime-local"] {
   z-index: 9;
 }
 body.playback #legend { bottom: 62px; }
+
+#legend-toggle {
+  background: none;
+  border: none;
+  color: var(--muted);
+  font: inherit;
+  padding: 1px 4px;
+  cursor: pointer;
+}
+#legend-toggle:hover { background: none; color: var(--text); }
+/* The chevron points the way the panel will move, not the way it is now. */
+#legend-toggle::after { content: " ▸"; }
+#legend:not(.collapsed) #legend-toggle::after { content: " ◂"; }
+
+#legend-items { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+#legend-items > span { display: flex; align-items: center; gap: 5px; }
+#legend.collapsed #legend-items { display: none; }
+
+/* Shape only - colour tracks whichever map theme is active, set from JS
+   (updateLegendSwatches in app.js) rather than fixed here, since the map's
+   own colours are themed and the legend would otherwise lie about them. */
 .key {
   width: 10px; height: 10px; border-radius: 50%;
-  display: inline-block; margin-left: 8px;
+  display: inline-block;
 }
-.key.aircraft { background: #e6edf3; border-radius: 2px; }
-.key.selected { background: #ffd166; border-radius: 2px; }
-.key.online   { background: #4ce0b3; }
-.key.offline  { background: #6e7681; }
+/* Solid markers: square, matching the map's own aircraft icons. */
+.key.aircraft, .key.selected { border-radius: 2px; }
+/* A ring, matching how the map draws an aerodrome. */
+.key.aerodrome { background: transparent; border: 1.5px solid; }
+/* Airspace reads as an outlined area on the map, so its keys are outlines too
+   rather than solid dots that would imply a point feature. */
+.key.ctr, .key.cta, .key.tma {
+  border-radius: 2px;
+  background: transparent;
+  border: 1.5px solid;
+}
+/* online/offline are drawn as bitmaps (see updateLegendSwatches) since the
+   ground-station glyph itself, not just its colour, changes with the theme. */
 
 /* ---- error toast ---- */
 

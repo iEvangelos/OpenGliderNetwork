@@ -48,6 +48,28 @@
         <div class="filter-options" id="options-source"></div>
       </div>
     </div>
+    <div class="filter">
+      <button id="btn-airspace" class="filter-btn">Airspace <span class="badge" id="badge-airspace"></span> ▾</button>
+      <div class="filter-panel" id="panel-airspace" hidden>
+        <div class="filter-actions">
+          <button data-all="airspace">All</button><button data-none="airspace">None</button>
+        </div>
+        <div class="filter-options" id="options-airspace"></div>
+      </div>
+    </div>
+    <div class="filter">
+      <button id="btn-theme" class="filter-btn">Theme ▾</button>
+      <div class="filter-panel" id="panel-theme" hidden>
+        <div class="filter-options" id="options-theme">
+          <label><input type="radio" name="theme" value="dark" checked> Dark</label>
+          <label><input type="radio" name="theme" value="radar"> Radar</label>
+        </div>
+        <div class="basemap-controls" id="basemap-controls" hidden>
+          <label class="toggle"><input type="checkbox" id="basemap-toggle"> Show basemap</label>
+          <input type="range" id="basemap-opacity" min="5" max="60" step="5" value="15" aria-label="Basemap opacity">
+        </div>
+      </div>
+    </div>
   </div>
 
   <div class="group right">
@@ -87,11 +109,18 @@
   <p id="d-note" class="muted note" hidden></p>
 </aside>
 
-<div id="legend">
-  <span class="key aircraft"></span>Aircraft
-  <span class="key selected"></span>Selected
-  <span class="key online"></span>Station online
-  <span class="key offline"></span>offline
+<div id="legend" class="collapsed">
+  <button id="legend-toggle" aria-expanded="false" aria-controls="legend-items">Key</button>
+  <div id="legend-items">
+    <span><span class="key aircraft"></span>Aircraft</span>
+    <span><span class="key selected"></span>Selected</span>
+    <span><span class="key online"></span>Station online</span>
+    <span><span class="key offline"></span>offline</span>
+    <span><span class="key aerodrome"></span>Aerodrome</span>
+    <span><span class="key ctr"></span>CTR</span>
+    <span><span class="key cta"></span>CTA</span>
+    <span><span class="key tma"></span>TMA</span>
+  </div>
 </div>
 
 <div id="error" hidden></div>

@@ -19,6 +19,149 @@ const LIVE_POLL_MS = 3000;
 const TRAIL_MS = 5 * 60 * 1000;      // how much history to draw behind an aircraft
 const FIT_PADDING = 60;
 
+// Controlled airspace and aerodromes, generated from the NATS AIP by
+// ogn-airspace. Static: the AIP is republished every AIRAC cycle, so
+// regenerating them is a manual step rather than something the map does at
+// runtime.
+const AIRSPACE_URL = "airspace.geojson";
+const AERODROMES_URL = "aerodromes.geojson";
+
+// Zoom at which airspace names appear. High enough that the label only shows
+// once a boundary fills enough of the screen to be worth naming - below this
+// the country is a mesh of outlines and every name would collide.
+const AIRSPACE_LABEL_ZOOM = 9.5;
+
+// Shared between initial layer creation and applyTheme() (which substitutes a
+// flat 0 for a theme with no fill at all) so the two never drift apart.
+const airspaceFillOpacityExpr = () =>
+  ["interpolate", ["linear"], ["zoom"], 6, 0.07, 10.5, 0.015];
+
+// Ordered as they nest vertically - a CTR at the surface, a CTA above it, a TMA
+// over the whole terminal area - so the panel reads bottom-up like the airspace
+// does.
+const AIRSPACE_KINDS = {
+  CTR: "Control zone",
+  CTA: "Control area",
+  TMA: "Terminal control area",
+};
+
+// Everything that differs between the two map "skins". Deliberately confined to
+// what MapLibre actually paints - the surrounding chrome (bar, panels, legend
+// frame) stays the same regardless of which of these is active, so it is not
+// represented here at all.
+const THEMES = {
+  dark: {
+    id: "dark", label: "Dark",
+    bg: "#0d1117",
+    // null background means "restore whatever the basemap's own background
+    // layer originally painted", captured once at startup. Whether the
+    // basemap is shown at all is not a per-theme field - see updateBasemap().
+    backgroundColor: null,
+    fontStack: ["Open Sans Regular", "Noto Sans Regular"],
+    aircraft: "#e6edf3",
+    selected: "#ffd166",
+    trail: "#8b949e",
+    // CTR and CTA share a hue and separate by depth, which reads as "same
+    // family, different tier" - they are the two that nest around an airport.
+    // Pushed well apart in both lightness and saturation (a pale straw vs. a
+    // deep gold) rather than just a shade or two, since a thin 1px line is
+    // where the difference has to survive, not a filled block. The TMA over
+    // them stays a different hue so the outer boundary never blends into
+    // either.
+    airspace: { CTR: "#c69214", CTA: "#f6ecae", TMA: "#b085e0" },
+    airspaceUniform: null,
+    airspaceFillEnabled: true,
+    // Near-white, matching the pale metal of a marker on a chart. Distinct
+    // from `aircraft` up close, but the two are never confused in practice: an
+    // aerodrome is a static hollow ring, an aircraft is a moving filled icon.
+    aerodrome: "#e8ecef",
+    receiverOnline: "#4ce0b3",
+    receiverOffline: "#6e7681",
+    aircraftIconKind: "silhouette",
+    receiverIconKind: "dot",
+  },
+  radar: {
+    id: "radar", label: "Radar",
+    bg: "#000000",
+    // A radar scope shows nothing but its own returns by default - no roads,
+    // no place names - but unlike every other field here this is a starting
+    // point the reader can override (the "Show basemap" toggle), not a fixed
+    // trait of the theme, so it lives in state.basemapVisible instead.
+    backgroundColor: "#000000",
+    fontStack: ["JetBrains Mono Regular"],
+    // Uniform phosphor green for the return and its label, rather than the
+    // per-field amber/green coding a real ATC display uses - that convention
+    // needs a data block the reader has been trained on, and adds a second
+    // colour axis for no benefit here.
+    aircraft: "#33ff66",
+    // White rather than reusing the dark theme's amber: it reads as a
+    // distinct "this one is highlighted" state against the green/blue
+    // palette instead of competing with the blue airspace for the same
+    // "important" register amber usually holds.
+    selected: "#ffffff",
+    trail: "#1c7a41",
+    airspace: null,
+    // One blue for CTR/CTA/TMA alike - real radar sector boundaries are
+    // identified by position and label, not by a rainbow of hues.
+    airspaceUniform: "#2fb8e0",
+    // A wash over the sector areas is not how a radar scope reads; only the
+    // boundary lines are drawn.
+    airspaceFillEnabled: false,
+    aerodrome: "#aab4bd",
+    receiverOnline: "#2fe37a",
+    receiverOffline: "#5b6570",
+    // A hollow circle for every aircraft type - real returns don't
+    // distinguish airframe, and the asterisk shape is reserved elsewhere.
+    aircraftIconKind: "hollow-circle",
+    receiverIconKind: "square",
+  },
+};
+
+const THEME_KEY = "ogn-theme";
+
+/** The theme to start in: whatever was last chosen, or "dark" for a first
+ *  visit or if storage is unavailable (private browsing, quota, disabled). */
+function initialTheme() {
+  try {
+    const saved = localStorage.getItem(THEME_KEY);
+    return THEMES[saved] ? saved : "dark";
+  } catch {
+    return "dark";
+  }
+}
+
+// The radar theme's optional faint basemap (see updateBasemap): off, and a
+// default opacity for whenever it's switched on, since a reader who turns it
+// on once almost certainly wants it on next visit too, same as the theme
+// choice itself.
+const BASEMAP_VISIBLE_KEY = "ogn-basemap-visible";
+const BASEMAP_OPACITY_KEY = "ogn-basemap-opacity";
+const DEFAULT_BASEMAP_OPACITY = 0.15;
+
+function initialBasemapVisible() {
+  try {
+    return localStorage.getItem(BASEMAP_VISIBLE_KEY) === "true";
+  } catch {
+    return false;
+  }
+}
+
+function initialBasemapOpacity() {
+  try {
+    const saved = Number(localStorage.getItem(BASEMAP_OPACITY_KEY));
+    return saved > 0 && saved <= 1 ? saved : DEFAULT_BASEMAP_OPACITY;
+  } catch {
+    return DEFAULT_BASEMAP_OPACITY;
+  }
+}
+
+// Aerodromes toggle from the same "Airspace" panel as CTR/CTA/TMA - one button
+// for everything the AIP contributes, rather than a second button for one more
+// thing to notice. AERODROME is not a real aixm:type - it never appears on an
+// airspace feature - so it is kept out of AIRSPACE_KINDS and added to the panel
+// by hand wherever the two are combined.
+const AERODROME_PANEL_VALUE = "AERODROME";
+
 // Breadcrumbs behind every aircraft, giving direction of travel at a glance
 // without a line per aircraft turning the map into a ball of wool.
 const TRAIL_DOTS = 6;
@@ -38,11 +181,6 @@ const TRACK_POINT_LIMIT = 10000;
 // the API's own segmentation default (OGN_FLIGHT_GAP_MINUTES), so the line
 // breaks in the same places playback does.
 const TRACK_GAP_MS = 10 * 60 * 1000;
-
-// One colour for every aircraft; altitude is in the details panel instead.
-const AIRCRAFT_COLOUR = "#e6edf3";
-const SELECTED_COLOUR = "#ffd166";
-const TRAIL_COLOUR = "#8b949e";
 
 // The "-flat" variants are single paths filled with currentColor and carrying a
 // dark stroke behind the fill (paint-order="stroke"), which is what keeps them
@@ -66,7 +204,9 @@ const ICON_SOURCES = {
 
 // Each icon is registered twice, once per state, because tinting at draw time
 // would need SDF images and SDF discards the outline that makes them legible.
-const ICON_TINTS = [["", AIRCRAFT_COLOUR], ["-selected", SELECTED_COLOUR]];
+// Colours come from whichever theme is active, so this is a function of the
+// theme rather than a fixed pair.
+const iconTints = (theme) => [["", theme.aircraft], ["-selected", theme.selected]];
 
 // Rasterised well above display size: the glider's wingspan is thin and
 // scaling a small bitmap up makes it mush. 128px at pixelRatio 2 gives a
@@ -124,218 +264,506 @@ const state = {
   // default instead of silently hidden.
   hiddenTypes: new Set(),
   hiddenSources: new Set(),
+  hiddenAirspace: new Set(),
+  airspaceCounts: new Map(),
+  theme: initialTheme(),
+  basemapVisible: initialBasemapVisible(),
+  basemapOpacity: initialBasemapOpacity(),
 };
 
 const $ = (id) => document.getElementById(id);
 
 /* ------------------------------------------------------------------ map -- */
 
-const map = new maplibregl.Map({
-  container: "map",
-  style: MAP_STYLE,
-  center: [-0.6, 51.5],
-  zoom: 7,
-  attributionControl: { compact: true },
-});
-map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "bottom-right");
-map.addControl(new maplibregl.ScaleControl({ unit: "metric" }), "bottom-right");
+/** The CARTO style, with its glyph URL pointed at our own origin.
+ *
+ * Every theme's on-map text is served through /glyphs/ (see web/nginx.conf):
+ * our own vendored JetBrains Mono for the radar theme, proxied through to
+ * CARTO's own glyph host for everything else - the dark theme's Open Sans/
+ * Noto Sans, and whatever basemap labels (country, state, continent) it still
+ * draws under that theme. This has to happen before construction: MapLibre
+ * reads a style's `glyphs` field once, at load, and there is no supported way
+ * to repoint it afterwards short of map.setStyle() - which would tear down
+ * and rebuild every source and layer this file adds, on every theme switch.
+ * Fetching the style ourselves and handing the Map constructor an object
+ * instead of the bare URL is the one-time cost of avoiding that.
+ */
+async function loadBaseStyle() {
+  const response = await fetch(MAP_STYLE);
+  const style = await response.json();
+  style.glyphs = "/glyphs/{fontstack}/{range}.pbf";
+  return style;
+}
 
-map.on("error", (e) => {
-  // A style that fails to load leaves a blank page with no explanation, which
-  // looks identical to "there is no data".
-  const message = e?.error?.message || "map error";
-  if (/style|sprite|glyphs|tiles/i.test(message)) {
-    showError(`Basemap failed to load (${message}). Aircraft data is unaffected — check MAP_STYLE in app.js.`);
-  }
-});
+let map;
 
-map.on("load", async () => {
-  hidePlaceLabels();
-  await loadIcons();
+async function initMap() {
+  map = new maplibregl.Map({
+    container: "map",
+    style: await loadBaseStyle(),
+    center: [-0.6, 51.5],
+    zoom: 7,
+    attributionControl: { compact: true },
+  });
+  map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "bottom-right");
+  map.addControl(new maplibregl.ScaleControl({ unit: "metric" }), "bottom-right");
 
-  map.addSource("trails", emptySource());
-  map.addLayer({
-    id: "trails",
-    type: "line",
-    source: "trails",
-    layout: { "line-cap": "round", "line-join": "round" },
-    // Uniformly faint. The selected aircraft is drawn by the track layers
-    // instead, which carry its whole flight rather than the trail window.
-    paint: {
-      "line-color": TRAIL_COLOUR,
-      "line-width": 1.4,
-      "line-opacity": 0.4,
-    },
+  map.on("error", (e) => {
+    // A style that fails to load leaves a blank page with no explanation, which
+    // looks identical to "there is no data".
+    const message = e?.error?.message || "map error";
+    if (/style|sprite|glyphs|tiles/i.test(message)) {
+      showError(`Basemap failed to load (${message}). Aircraft data is unaffected — check MAP_STYLE in app.js.`);
+    }
   });
 
-  // The selected aircraft's flight path, in two layers: a dark casing under a
-  // bright line. Without the casing the track disappears wherever it crosses
-  // another aircraft's trail or a pale patch of basemap, which is exactly
-  // where a reader is trying to follow it.
-  map.addSource("track", emptySource());
-  map.addLayer({
-    id: "track-casing",
-    type: "line",
-    source: "track",
-    layout: { "line-cap": "round", "line-join": "round" },
-    paint: { "line-color": "#0d1117", "line-width": 5, "line-opacity": 0.55 },
-  });
-  map.addLayer({
-    id: "track",
-    type: "line",
-    source: "track",
-    layout: { "line-cap": "round", "line-join": "round" },
-    paint: { "line-color": SELECTED_COLOUR, "line-width": 2.2, "line-opacity": 0.95 },
-  });
+  map.on("load", async () => {
+    hidePlaceLabels();
+    // Before anything of ours exists, so the snapshot is exactly the basemap's
+    // own layers - restoring "dark" later means putting these back, not undoing
+    // whatever we've added since.
+    captureBasemapLayers();
+    await registerAircraftIcons(THEMES.dark);
+    await registerReceiverIcons(THEMES.dark);
 
-  map.addSource("receivers", emptySource());
-  map.addLayer({
-    id: "receivers",
-    type: "circle",
-    source: "receivers",
-    paint: {
-      "circle-radius": 4,
-      "circle-color": ["case", ["get", "online"], "#4ce0b3", "#6e7681"],
-      "circle-opacity": 0.85,
-      "circle-stroke-width": 1,
-      "circle-stroke-color": "#0d1117",
-    },
+    // First, so every later layer draws over them. Airspace and aerodromes are
+    // context for the traffic rather than things to read on their own.
+    await loadAirspace();
+    await loadAerodromes();
+
+    map.addSource("trails", emptySource());
+    map.addLayer({
+      id: "trails",
+      type: "line",
+      source: "trails",
+      layout: { "line-cap": "round", "line-join": "round" },
+      // Uniformly faint. The selected aircraft is drawn by the track layers
+      // instead, which carry its whole flight rather than the trail window.
+      paint: {
+        "line-color": THEMES.dark.trail,
+        "line-width": 1.4,
+        "line-opacity": 0.4,
+      },
+    });
+
+    // The selected aircraft's flight path, in two layers: a dark casing under a
+    // bright line. Without the casing the track disappears wherever it crosses
+    // another aircraft's trail or a pale patch of basemap, which is exactly
+    // where a reader is trying to follow it.
+    map.addSource("track", emptySource());
+    map.addLayer({
+      id: "track-casing",
+      type: "line",
+      source: "track",
+      layout: { "line-cap": "round", "line-join": "round" },
+      paint: { "line-color": THEMES.dark.bg, "line-width": 5, "line-opacity": 0.55 },
+    });
+    map.addLayer({
+      id: "track",
+      type: "line",
+      source: "track",
+      layout: { "line-cap": "round", "line-join": "round" },
+      paint: { "line-color": THEMES.dark.selected, "line-width": 2.2, "line-opacity": 0.95 },
+    });
+
+    // A symbol layer rather than a plain circle layer so the ground-station
+    // glyph itself - not just its colour - can differ by theme: a circle layer
+    // can only ever draw a circle.
+    map.addSource("receivers", emptySource());
+    map.addLayer({
+      id: "receivers",
+      type: "symbol",
+      source: "receivers",
+      layout: {
+        "icon-image": ["case", ["get", "online"], "receiver-online", "receiver-offline"],
+        "icon-allow-overlap": true,
+        "icon-size": receiverIconSizeExpr(THEMES.dark),
+      },
+      paint: { "icon-opacity": 0.85 },
+    });
+
+    // Above the receivers so an aircraft's own history is never buried under a
+    // ground station, but below the icons so a dot never sits on top of one.
+    map.addSource("trail-dots", emptySource());
+    map.addLayer({
+      id: "trail-dots",
+      type: "circle",
+      source: "trail-dots",
+      paint: {
+        // Two gradients at once: dots shrink and fade with age, so the tail
+        // reads as motion rather than as a row of identical markers, and the
+        // whole set shrinks at low zoom where hundreds of aircraft would
+        // otherwise merge into speckle. `age` is 1 for the dot nearest the
+        // aircraft, counting back.
+        "circle-radius": [
+          "interpolate", ["linear"], ["zoom"],
+          6, ["interpolate", ["linear"], ["get", "age"], 1, 1.6, TRAIL_DOTS, 1.0],
+          12, ["interpolate", ["linear"], ["get", "age"], 1, 3.0, TRAIL_DOTS, 1.8],
+        ],
+        "circle-color": trailDotsColorExpr(THEMES.dark),
+        // Deliberately weak. These sit behind every aircraft on the map at once,
+        // so anything more assertive competes with the aircraft themselves. The
+        // oldest dot still has to be visible though - a tail that fades to
+        // nothing reads as three dots, not six.
+        "circle-opacity": [
+          "interpolate", ["linear"], ["get", "age"], 1, 0.55, TRAIL_DOTS, 0.22,
+        ],
+      },
+    });
+
+    map.addSource("aircraft", emptySource());
+    map.addLayer({
+      id: "aircraft",
+      type: "symbol",
+      source: "aircraft",
+      layout: {
+        // Picks the per-type icon and its state variant in one expression, so
+        // selecting an aircraft is a style change rather than a re-render.
+        "icon-image": aircraftIconImageExpr(),
+        "icon-rotate": ["get", "track"],
+        "icon-rotation-alignment": "map",
+        "icon-allow-overlap": true,
+        "icon-size": aircraftIconSizeExpr(THEMES.dark),
+        "text-field": ["get", "label"],
+        "text-font": THEMES.dark.fontStack,
+        "text-size": 11,
+        "text-offset": [0, 1.2],
+        "text-anchor": "top",
+        // The three lines of the data block are one object, not three labels
+        // that happen to be stacked: ragged centring and default leading would
+        // read as the latter.
+        "text-justify": "left",
+        "text-line-height": 1.1,
+        "text-allow-overlap": false,
+        "text-optional": true,
+      },
+      paint: {
+        "text-color": aircraftTextColorExpr(THEMES.dark),
+        "text-halo-color": THEMES.dark.bg,
+        "text-halo-width": 1.5,
+        // A bare hex address is not an identity, so it is de-emphasised rather
+        // than competing with real registrations for attention.
+        "text-opacity": ["case", ["get", "hasIdentity"], 1, 0.45],
+      },
+    });
+
+    map.on("click", "aircraft", (e) => select(e.features[0].properties.address));
+    map.on("click", "receivers", (e) => {
+      const p = e.features[0].properties;
+      new maplibregl.Popup({ closeButton: false })
+        .setLngLat(e.lngLat)
+        .setHTML(
+          `<strong>${escapeHtml(p.name)}</strong><br>` +
+          `<span class="muted">${p.online === "true" || p.online === true ? "online" : "offline"}` +
+          `${p.altitude != null && p.altitude !== "" ? ` · ${Math.round(p.altitude)} m` : ""}</span>`
+        )
+        .addTo(map);
+    });
+    for (const layer of ["aircraft", "receivers"]) {
+      map.on("mouseenter", layer, () => (map.getCanvas().style.cursor = "pointer"));
+      map.on("mouseleave", layer, () => (map.getCanvas().style.cursor = ""));
+    }
+    map.on("click", (e) => {
+      if (!map.queryRenderedFeatures(e.point, { layers: ["aircraft"] }).length) select(null);
+    });
+
+    // Must come after the sources exist. Called before load, setData was a no-op
+    // on an undefined source and the stations silently never appeared.
+    buildFilterPanels();
+    applyFilters();
+
+    // Converges everything above to whatever theme was persisted. Construction
+    // just used THEMES.dark directly, so if that's what's persisted this is a
+    // harmless re-paint of values already in place; if it's "radar" this is the
+    // one place that actually happens - nowhere else in the file branches on
+    // the theme.
+    applyTheme(state.theme);
+
+    refreshReceivers();
+    setInterval(refreshReceivers, 60000);
+
+    startLive();
+    requestAnimationFrame(tick);
   });
+}
 
-  // Above the receivers so an aircraft's own history is never buried under a
-  // ground station, but below the icons so a dot never sits on top of one.
-  map.addSource("trail-dots", emptySource());
-  map.addLayer({
-    id: "trail-dots",
-    type: "circle",
-    source: "trail-dots",
-    paint: {
-      // Two gradients at once: dots shrink and fade with age, so the tail
-      // reads as motion rather than as a row of identical markers, and the
-      // whole set shrinks at low zoom where hundreds of aircraft would
-      // otherwise merge into speckle. `age` is 1 for the dot nearest the
-      // aircraft, counting back.
-      "circle-radius": [
-        "interpolate", ["linear"], ["zoom"],
-        6, ["interpolate", ["linear"], ["get", "age"], 1, 1.6, TRAIL_DOTS, 1.0],
-        12, ["interpolate", ["linear"], ["get", "age"], 1, 3.0, TRAIL_DOTS, 1.8],
-      ],
-      "circle-color": ["case", selectedFilter(), SELECTED_COLOUR, TRAIL_COLOUR],
-      // Deliberately weak. These sit behind every aircraft on the map at once,
-      // so anything more assertive competes with the aircraft themselves. The
-      // oldest dot still has to be visible though - a tail that fades to
-      // nothing reads as three dots, not six.
-      "circle-opacity": [
-        "interpolate", ["linear"], ["get", "age"], 1, 0.55, TRAIL_DOTS, 0.22,
-      ],
-    },
-  });
-
-  map.addSource("aircraft", emptySource());
-  map.addLayer({
-    id: "aircraft",
-    type: "symbol",
-    source: "aircraft",
-    layout: {
-      // Picks the per-type icon and its state variant in one expression, so
-      // selecting an aircraft is a style change rather than a re-render.
-      "icon-image": ["concat", ["get", "icon"],
-                     ["case", selectedFilter(), "-selected", ""]],
-      "icon-rotate": ["get", "track"],
-      "icon-rotation-alignment": "map",
-      "icon-allow-overlap": true,
-      "icon-size": ["case", selectedFilter(), 0.68, 0.5],
-      "text-field": ["get", "label"],
-      "text-font": ["Open Sans Regular", "Noto Sans Regular"],
-      "text-size": 11,
-      "text-offset": [0, 1.2],
-      "text-anchor": "top",
-      // The three lines of the data block are one object, not three labels
-      // that happen to be stacked: ragged centring and default leading would
-      // read as the latter.
-      "text-justify": "left",
-      "text-line-height": 1.1,
-      "text-allow-overlap": false,
-      "text-optional": true,
-    },
-    paint: {
-      "text-color": ["case", selectedFilter(), SELECTED_COLOUR, "#e6edf3"],
-      "text-halo-color": "#0d1117",
-      "text-halo-width": 1.5,
-      // A bare hex address is not an identity, so it is de-emphasised rather
-      // than competing with real registrations for attention.
-      "text-opacity": ["case", ["get", "hasIdentity"], 1, 0.45],
-    },
-  });
-
-  map.on("click", "aircraft", (e) => select(e.features[0].properties.address));
-  map.on("click", "receivers", (e) => {
-    const p = e.features[0].properties;
-    new maplibregl.Popup({ closeButton: false })
-      .setLngLat(e.lngLat)
-      .setHTML(
-        `<strong>${escapeHtml(p.name)}</strong><br>` +
-        `<span class="muted">${p.online === "true" || p.online === true ? "online" : "offline"}` +
-        `${p.altitude != null && p.altitude !== "" ? ` · ${Math.round(p.altitude)} m` : ""}</span>`
-      )
-      .addTo(map);
-  });
-  for (const layer of ["aircraft", "receivers"]) {
-    map.on("mouseenter", layer, () => (map.getCanvas().style.cursor = "pointer"));
-    map.on("mouseleave", layer, () => (map.getCanvas().style.cursor = ""));
-  }
-  map.on("click", (e) => {
-    if (!map.queryRenderedFeatures(e.point, { layers: ["aircraft"] }).length) select(null);
-  });
-
-  // Must come after the sources exist. Called before load, setData was a no-op
-  // on an undefined source and the stations silently never appeared.
-  buildFilterPanels();
-  applyFilters();
-
-  refreshReceivers();
-  setInterval(refreshReceivers, 60000);
-
-  startLive();
-  requestAnimationFrame(tick);
-});
+initMap();
 
 const emptySource = () => ({
   type: "geojson",
   data: { type: "FeatureCollection", features: [] },
 });
 
-const selectedFilter = () => ["==", ["get", "address"], ["literal", ""]];
-
-/** Registers every icon, in both states, before the layer that references them.
+/** Controlled airspace from the AIP, drawn beneath the traffic.
  *
- * A missing icon-image renders nothing at all, so a failed fetch would silently
- * blank whole categories of aircraft rather than degrading. Anything that fails
- * falls back to the generic arrow and says so.
+ * The file is generated offline by ogn-airspace from the NATS AIXM dataset, so
+ * it is static and absent until someone runs that. A failure here is a missing
+ * overlay, not an outage: the map carries on showing traffic.
  */
-async function loadIcons() {
-  for (const [suffix, colour] of ICON_TINTS) {
-    map.addImage(`generic${suffix}`, triangleIcon(colour), { pixelRatio: 2 });
+async function loadAirspace() {
+  let data;
+  try {
+    const response = await fetch(AIRSPACE_URL);
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    data = await response.json();
+  } catch (e) {
+    console.warn("airspace unavailable", e);
+    return;
+  }
+
+  for (const feature of data.features ?? []) {
+    state.airspaceCounts.set(
+      feature.properties.kind,
+      (state.airspaceCounts.get(feature.properties.kind) ?? 0) + 1
+    );
+  }
+
+  map.addSource("airspace", { type: "geojson", data });
+  map.addLayer({
+    id: "airspace-fill",
+    type: "fill",
+    source: "airspace",
+    paint: {
+      "fill-color": airspaceColour(THEMES.dark),
+      // Faded out as you zoom in. Controlled airspace nests, and now that CTR
+      // and CTA share a hue the layers reinforce rather than partly cancel:
+      // zoomed into London you sit inside a CTR, two CTAs and a TMA at once,
+      // and at a flat 0.06 the whole viewport turns brown. Far enough out the
+      // fill is what shows an airspace's extent, so it earns its place there.
+      // (Some themes disable the fill outright - see applyTheme().)
+      "fill-opacity": airspaceFillOpacityExpr(),
+    },
+  });
+  map.addLayer({
+    id: "airspace-line",
+    type: "line",
+    source: "airspace",
+    layout: { "line-join": "round" },
+    paint: {
+      "line-color": airspaceColour(THEMES.dark),
+      "line-width": ["interpolate", ["linear"], ["zoom"], 6, 0.7, 11, 1.8],
+      "line-opacity": 0.7,
+    },
+  });
+  map.addLayer({
+    id: "airspace-label",
+    type: "symbol",
+    source: "airspace",
+    minzoom: AIRSPACE_LABEL_ZOOM,
+    layout: {
+      "text-field": ["get", "name"],
+      "text-font": THEMES.dark.fontStack,
+      "text-size": 11,
+      "text-max-width": 10,
+      "text-allow-overlap": false,
+      "text-optional": true,
+    },
+    paint: {
+      // Held well back. The name is there to answer "what is this boundary",
+      // not to compete with the traffic drawn on top of it.
+      "text-color": airspaceColour(THEMES.dark),
+      "text-opacity": 0.5,
+      "text-halo-color": THEMES.dark.bg,
+      "text-halo-width": 1,
+    },
+  });
+}
+
+/** Aerodromes from the AIP, as their published reference points.
+ *
+ * Same deal as the airspace: static, generated offline, and absent rather than
+ * broken if nobody has run the converter.
+ */
+async function loadAerodromes() {
+  let data;
+  try {
+    const response = await fetch(AERODROMES_URL);
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    data = await response.json();
+  } catch (e) {
+    console.warn("aerodromes unavailable", e);
+    return;
+  }
+
+  // Filed under the airspace panel's count map, since that is the one
+  // AERODROME_PANEL_VALUE is read from - one count regardless of AD vs HP, to
+  // match the single on/off toggle it sits next to.
+  state.airspaceCounts.set(AERODROME_PANEL_VALUE, (data.features ?? []).length);
+
+  map.addSource("aerodromes", { type: "geojson", data });
+  map.addLayer({
+    id: "aerodromes",
+    type: "circle",
+    source: "aerodromes",
+    paint: {
+      // A ring rather than a disc, so a marker sitting inside a CTR does not
+      // read as a blob of airspace. Heliports draw smaller: there are five of
+      // them and they are not places this map's traffic lands.
+      "circle-radius": ["interpolate", ["linear"], ["zoom"],
+                        6, ["case", ["==", ["get", "kind"], "HP"], 1.3, 2],
+                        11, ["case", ["==", ["get", "kind"], "HP"], 2.6, 4]],
+      "circle-color": THEMES.dark.bg,
+      "circle-opacity": 0.55,
+      "circle-stroke-width": 1.2,
+      "circle-stroke-color": THEMES.dark.aerodrome,
+    },
+  });
+  map.addLayer({
+    id: "aerodrome-label",
+    type: "symbol",
+    source: "aerodromes",
+    minzoom: 7.5,
+    layout: {
+      // The ICAO code is what a pilot reads; the full name only earns its space
+      // once there is room for it.
+      "text-field": ["step", ["zoom"],
+                     ["get", "icao"],
+                     10.5, ["concat", ["get", "icao"], "\n", ["get", "name"]]],
+      "text-font": THEMES.dark.fontStack,
+      "text-size": 10,
+      "text-offset": [0, 0.8],
+      "text-anchor": "top",
+      "text-max-width": 10,
+      "text-allow-overlap": false,
+      "text-optional": true,
+    },
+    paint: {
+      "text-color": THEMES.dark.aerodrome,
+      "text-halo-color": THEMES.dark.bg,
+      "text-halo-width": 1.2,
+    },
+  });
+}
+
+const airspaceColour = (theme) => theme.airspaceUniform
+  ?? ["match", ["get", "kind"], ...Object.entries(theme.airspace).flat(), "#8b949e"];
+
+/** These five read `state.selected`/`state.theme` fresh on every call, so a
+ *  layer built from them (at creation, on selection, or on a theme switch) is
+ *  never a stale snapshot of whichever was current when the layer was made.
+ *  An empty-string address never matches a real one, so this doubles as
+ *  "nothing selected" without a separate branch. */
+const currentSelectionFilter = () =>
+  ["==", ["get", "address"], ["literal", state.selected ?? ""]];
+const aircraftIconImageExpr = () =>
+  ["concat", ["get", "icon"], ["case", currentSelectionFilter(), "-selected", ""]];
+
+// The radar theme's aircraft/receiver glyphs (drawHollowCircle, drawSquare)
+// are both drawn at the same 34u-wide footprint, so one pair of icon-size
+// numbers covers both layers. Chosen to match the zoom-graded radius the
+// aerodromes layer draws its AD circles at (2px at zoom 6, 4px at zoom 11 -
+// see loadAerodromes), so a radar return and an aerodrome ring read as the
+// same size marker rather than the aircraft dwarfing everything else on
+// screen.
+const SMALL_MARKER_SIZE_EXPR = ["interpolate", ["linear"], ["zoom"], 6, 0.12, 11, 0.24];
+
+// MapLibre allows only one zoom-based interpolate/step per expression, so the
+// selected/unselected split can't be a ["case", ..., interpolateA, interpolateB]
+// wrapping two of them (that throws "Only one zoom-based ... subexpression may
+// be used" at setLayoutProperty time - caught the hard way). interpolate has
+// to be the outermost expression instead, with the case split moved down into
+// each stop's own output.
+const aircraftIconSizeExpr = (theme) => theme.aircraftIconKind === "hollow-circle"
+  ? ["interpolate", ["linear"], ["zoom"],
+      6, ["case", currentSelectionFilter(), 0.16, 0.12],
+      11, ["case", currentSelectionFilter(), 0.33, 0.24]]
+  : ["case", currentSelectionFilter(), 0.68, 0.5];
+const receiverIconSizeExpr = (theme) =>
+  theme.receiverIconKind === "square" ? SMALL_MARKER_SIZE_EXPR : 0.5;
+
+const aircraftTextColorExpr = (theme) =>
+  ["case", currentSelectionFilter(), theme.selected, theme.aircraft];
+const trailDotsColorExpr = (theme) =>
+  ["case", currentSelectionFilter(), theme.selected, theme.trail];
+
+/** A same-size canvas, drawn by the given callback. Every icon in the app -
+ *  fetched-and-tinted or hand-drawn - is built through this one path, so a
+ *  legend swatch (§ updateLegendSwatches) can reuse the exact same `draw`
+ *  callback as the map icon via `.toDataURL()` instead of a second copy of
+ *  the shape logic. */
+function makeIconCanvas(draw, size = ICON_PIXELS) {
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = size;
+  draw(canvas.getContext("2d"), size);
+  return canvas;
+}
+const imageDataOf = (canvas) =>
+  canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height);
+
+/** Registers or replaces an image, preferring an in-place swap.
+ *
+ * updateImage() avoids the removeImage()+addImage() gap that would otherwise
+ * leave a name briefly unregistered - and briefly invisible - on a theme
+ * switch. Safe here because every icon in the app is rasterised at the same
+ * ICON_PIXELS size regardless of theme, which is updateImage()'s one
+ * requirement.
+ */
+const setImage = (name, imageData) =>
+  map.hasImage(name)
+    ? map.updateImage(name, imageData)
+    : map.addImage(name, imageData, { pixelRatio: 2 });
+
+// The four per-type SVGs never change, only the colour they get tinted with -
+// fetched once per URL and reused across every theme switch back to the
+// silhouette icon set, rather than re-fetched every time.
+const svgCache = new Map();
+
+async function fetchSvg(url) {
+  if (svgCache.has(url)) return svgCache.get(url);
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  const text = await response.text();
+  svgCache.set(url, text);
+  return text;
+}
+
+/** Registers every aircraft icon, in both selection states, before the layer
+ *  that references them.
+ *
+ * The "silhouette" kind (the dark theme) fetches and tints the real per-type
+ * SVGs; a missing icon-image renders nothing at all, so a failed fetch falls
+ * back to the generic arrow and says so rather than silently blanking a whole
+ * category of aircraft. The "hollow-circle" kind (radar) draws its own bitmap
+ * for every name and never touches the network, so switching to it is
+ * instant - and, unlike the silhouettes, every aircraft type gets the same
+ * glyph, matching how an actual radar return carries no airframe information.
+ */
+async function registerAircraftIcons(theme) {
+  const tints = iconTints(theme);
+  const drawGeneric = theme.aircraftIconKind === "hollow-circle" ? hollowCircleIcon : triangleIcon;
+  for (const [suffix, colour] of tints) {
+    setImage(`generic${suffix}`, drawGeneric(colour));
   }
 
   for (const [name, url] of Object.entries(ICON_SOURCES)) {
+    if (theme.aircraftIconKind !== "silhouette") {
+      for (const [suffix, colour] of tints) setImage(`${name}${suffix}`, hollowCircleIcon(colour));
+      continue;
+    }
     try {
-      const response = await fetch(url);
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      const svg = await response.text();
-      for (const [suffix, colour] of ICON_TINTS) {
-        map.addImage(`${name}${suffix}`, await rasterise(svg, colour), { pixelRatio: 2 });
+      const svg = await fetchSvg(url);
+      for (const [suffix, colour] of tints) {
+        setImage(`${name}${suffix}`, await rasterise(svg, colour));
       }
     } catch (e) {
       console.warn(`icon "${name}" failed to load`, e);
       showError(`Aircraft icon "${name}" failed to load; using the default marker.`);
-      for (const [suffix, colour] of ICON_TINTS) {
-        if (!map.hasImage(`${name}${suffix}`)) {
-          map.addImage(`${name}${suffix}`, triangleIcon(colour), { pixelRatio: 2 });
-        }
+      for (const [suffix, colour] of tints) {
+        if (!map.hasImage(`${name}${suffix}`)) setImage(`${name}${suffix}`, triangleIcon(colour));
       }
     }
   }
+}
+
+/** Registers the two ground-station icons - one glyph shared by every
+ *  receiver, coloured by online/offline state rather than tinted per
+ *  selection the way aircraft are. */
+function registerReceiverIcons(theme) {
+  const draw = theme.receiverIconKind === "square"
+    ? (colour) => squareIcon(colour)
+    : (colour) => stationIcon(colour, theme.bg);
+  setImage("receiver-online", draw(theme.receiverOnline));
+  setImage("receiver-offline", draw(theme.receiverOffline));
 }
 
 /** Rasterise an SVG at a fixed size, substituting its currentColor fill.
@@ -369,10 +797,7 @@ function rasterise(svgText, colour, size = ICON_PIXELS) {
  * fallback when an SVG cannot be loaded. Points north; the layer rotates it by
  * heading, which is the same convention the supplied icons are drawn to.
  */
-function triangleIcon(colour, size = ICON_PIXELS) {
-  const canvas = document.createElement("canvas");
-  canvas.width = canvas.height = size;
-  const ctx = canvas.getContext("2d");
+function drawTriangle(ctx, colour, size) {
   const u = size / 64;
   ctx.beginPath();
   ctx.moveTo(32 * u, 14 * u);
@@ -388,8 +813,54 @@ function triangleIcon(colour, size = ICON_PIXELS) {
   ctx.stroke();
   ctx.fillStyle = colour;
   ctx.fill();
-  return ctx.getImageData(0, 0, size, size);
 }
+const triangleIcon = (colour, size = ICON_PIXELS) =>
+  imageDataOf(makeIconCanvas((ctx, s) => drawTriangle(ctx, colour, s), size));
+
+/** The radar theme's aircraft return: a hollow ring rather than a filled
+ *  shape, so it reads as "a contact" and not as a miniature airframe -
+ *  real returns carry no silhouette information. No fill, so a stroke colour
+ *  is the only input; `icon-rotate` staying bound to heading is harmless,
+ *  rotating a circle is a no-op. */
+function drawHollowCircle(ctx, colour, size) {
+  const u = size / 64;
+  ctx.beginPath();
+  ctx.arc(32 * u, 32 * u, 17 * u, 0, Math.PI * 2);
+  ctx.strokeStyle = colour;
+  ctx.lineWidth = 4 * u;
+  ctx.stroke();
+}
+const hollowCircleIcon = (colour, size = ICON_PIXELS) =>
+  imageDataOf(makeIconCanvas((ctx, s) => drawHollowCircle(ctx, colour, s), size));
+
+/** The dark theme's ground-station glyph: a filled dot with an outline in the
+ *  theme's background colour, reproducing the look of the plain circle layer
+ *  this replaced. */
+function drawStationDot(ctx, colour, outlineColour, size) {
+  const u = size / 64;
+  ctx.beginPath();
+  ctx.arc(32 * u, 32 * u, 11 * u, 0, Math.PI * 2);
+  ctx.fillStyle = colour;
+  ctx.fill();
+  ctx.strokeStyle = outlineColour;
+  ctx.lineWidth = 3 * u;
+  ctx.stroke();
+}
+const stationIcon = (colour, outlineColour, size = ICON_PIXELS) =>
+  imageDataOf(makeIconCanvas((ctx, s) => drawStationDot(ctx, colour, outlineColour, s), size));
+
+/** The radar theme's ground-station glyph: a plain filled square - deliberately
+ *  not a circle, so it can never be mistaken for the (also circular, in this
+ *  theme) aircraft return next to it. Same 34u-wide footprint as
+ *  drawHollowCircle, so SMALL_MARKER_SIZE_EXPR sizes both identically. */
+function drawSquare(ctx, colour, size) {
+  const u = size / 64;
+  const half = 17 * u;
+  ctx.fillStyle = colour;
+  ctx.fillRect(32 * u - half, 32 * u - half, half * 2, half * 2);
+}
+const squareIcon = (colour, size = ICON_PIXELS) =>
+  imageDataOf(makeIconCanvas((ctx, s) => drawSquare(ctx, colour, s), size));
 
 /* ------------------------------------------------------------------ data -- */
 
@@ -921,13 +1392,15 @@ function labelFor(a) {
 }
 
 function select(address) {
+  // Set first: currentSelectionFilter() (and everything built from it below)
+  // reads state.selected fresh, so the expressions built here already see the
+  // new selection rather than the one being replaced.
   state.selected = address;
-  const filter = ["==", ["get", "address"], ["literal", address ?? ""]];
-  map.setLayoutProperty("aircraft", "icon-size", ["case", filter, 0.68, 0.5]);
-  map.setLayoutProperty("aircraft", "icon-image",
-    ["concat", ["get", "icon"], ["case", filter, "-selected", ""]]);
-  map.setPaintProperty("aircraft", "text-color", ["case", filter, SELECTED_COLOUR, "#e6edf3"]);
-  map.setPaintProperty("trail-dots", "circle-color", ["case", filter, SELECTED_COLOUR, TRAIL_COLOUR]);
+  const theme = THEMES[state.theme];
+  map.setLayoutProperty("aircraft", "icon-size", aircraftIconSizeExpr(theme));
+  map.setLayoutProperty("aircraft", "icon-image", aircraftIconImageExpr());
+  map.setPaintProperty("aircraft", "text-color", aircraftTextColorExpr(theme));
+  map.setPaintProperty("trail-dots", "circle-color", trailDotsColorExpr(theme));
 
   // Abandon whatever the previous selection was showing before anything is
   // fetched, so the old path never lingers over the new aircraft.
@@ -1014,10 +1487,155 @@ function hidePlaceLabels() {
   }
 }
 
+// Every paint property, per layer type, that governs how strongly that layer
+// draws - what updateBasemap()'s "faint" mode actually dims. The background
+// layer is handled separately (via background-color, not opacity): it is the
+// radar theme's own solid black backdrop, not part of what gets faded.
+const OPACITY_PROPS_BY_TYPE = {
+  fill: ["fill-opacity"],
+  line: ["line-opacity"],
+  circle: ["circle-opacity", "circle-stroke-opacity"],
+  symbol: ["icon-opacity", "text-opacity"],
+  raster: ["raster-opacity"],
+  "fill-extrusion": ["fill-extrusion-opacity"],
+  heatmap: ["heatmap-opacity"],
+};
+
+// Populated once by captureBasemapLayers(), before any layer of ours exists.
+// updateBasemap() reads this to hide the whole basemap for "radar" by
+// default, to show it faintly if the reader opts in, and to restore it for
+// "dark" - "restore" means this captured baseline, not a blanket "visible" /
+// full opacity, since hidePlaceLabels() has already hidden some of these
+// (and some of CARTO's own layers carry their own zoom-graded opacity) by the
+// time it is taken.
+let basemapLayers = [];
+let basemapBackgroundLayerId = null;
+let basemapOriginalBackground = null;
+
+function captureBasemapLayers() {
+  for (const layer of map.getStyle().layers) {
+    if (layer.type === "background") {
+      basemapBackgroundLayerId = layer.id;
+      basemapOriginalBackground = map.getPaintProperty(layer.id, "background-color");
+      continue;
+    }
+    const opacityProps = OPACITY_PROPS_BY_TYPE[layer.type] ?? [];
+    basemapLayers.push({
+      id: layer.id,
+      visibility: map.getLayoutProperty(layer.id, "visibility") ?? "visible",
+      opacity: Object.fromEntries(opacityProps.map((p) => [p, map.getPaintProperty(layer.id, p)])),
+    });
+  }
+}
+
+/** Basemap display, independent of the rest of a theme switch.
+ *
+ * Three modes: "full" (dark theme - the basemap exactly as CARTO drew it),
+ * "hidden" (radar theme, the default - nothing but our own traffic), and
+ * "faint" (radar theme, opted into via the "Show basemap" toggle - present
+ * but dimmed to state.basemapOpacity, for readers who want geography for
+ * orientation without it competing with the returns). Called from applyTheme()
+ * on a theme switch and directly from the toggle/slider's own handlers, so
+ * adjusting the opacity live does not need a full re-theme.
+ */
+function updateBasemap() {
+  const theme = THEMES[state.theme];
+  const mode = state.theme === "dark" ? "full" : (state.basemapVisible ? "faint" : "hidden");
+
+  if (basemapBackgroundLayerId) {
+    map.setPaintProperty(basemapBackgroundLayerId, "background-color",
+      mode === "full" ? basemapOriginalBackground : theme.backgroundColor);
+  }
+  for (const layer of basemapLayers) {
+    map.setLayoutProperty(layer.id, "visibility", mode === "hidden" ? "none" : layer.visibility);
+    for (const [prop, original] of Object.entries(layer.opacity)) {
+      map.setPaintProperty(layer.id, prop, mode === "faint" ? state.basemapOpacity : original);
+    }
+  }
+}
+
+/** Keeps the "Show basemap" checkbox and opacity slider in sync with state -
+ *  the whole control only makes sense under the radar theme, since dark
+ *  always shows the basemap at full strength already. */
+function updateBasemapControls() {
+  $("basemap-controls").hidden = state.theme !== "radar";
+  $("basemap-toggle").checked = state.basemapVisible;
+  $("basemap-opacity").value = String(Math.round(state.basemapOpacity * 100));
+  $("basemap-opacity").disabled = !state.basemapVisible;
+}
+
+/** The one place a theme switch actually happens.
+ *
+ * Never touches sources, filters, or state.selected - only paint/layout
+ * properties on layers that already exist, plus which icon bitmaps are
+ * registered under which names. That keeps a switch cheap (a repaint, not a
+ * re-render) and safe to call mid-poll or mid-scrub without disturbing
+ * whatever data is currently loaded.
+ */
+function applyTheme(id) {
+  const theme = THEMES[id];
+  state.theme = id;
+  try { localStorage.setItem(THEME_KEY, id); } catch { /* private mode, quota, etc. */ }
+
+  updateBasemap();
+
+  map.setPaintProperty("trails", "line-color", theme.trail);
+  map.setPaintProperty("track-casing", "line-color", theme.bg);
+  map.setPaintProperty("track", "line-color", theme.selected);
+  map.setPaintProperty("trail-dots", "circle-color", trailDotsColorExpr(theme));
+
+  map.setLayoutProperty("receivers", "icon-size", receiverIconSizeExpr(theme));
+
+  map.setLayoutProperty("aircraft", "icon-image", aircraftIconImageExpr());
+  map.setLayoutProperty("aircraft", "icon-size", aircraftIconSizeExpr(theme));
+  map.setLayoutProperty("aircraft", "text-font", theme.fontStack);
+  map.setPaintProperty("aircraft", "text-color", aircraftTextColorExpr(theme));
+  map.setPaintProperty("aircraft", "text-halo-color", theme.bg);
+
+  if (map.getLayer("airspace-fill")) {
+    map.setPaintProperty("airspace-fill", "fill-color", airspaceColour(theme));
+    map.setPaintProperty("airspace-fill", "fill-opacity",
+      theme.airspaceFillEnabled ? airspaceFillOpacityExpr() : 0);
+    map.setPaintProperty("airspace-line", "line-color", airspaceColour(theme));
+    map.setLayoutProperty("airspace-label", "text-font", theme.fontStack);
+    map.setPaintProperty("airspace-label", "text-color", airspaceColour(theme));
+    map.setPaintProperty("airspace-label", "text-halo-color", theme.bg);
+  }
+
+  if (map.getLayer("aerodromes")) {
+    map.setPaintProperty("aerodromes", "circle-color", theme.bg);
+    map.setPaintProperty("aerodromes", "circle-stroke-color", theme.aerodrome);
+    map.setLayoutProperty("aerodrome-label", "text-font", theme.fontStack);
+    map.setPaintProperty("aerodrome-label", "text-color", theme.aerodrome);
+    map.setPaintProperty("aerodrome-label", "text-halo-color", theme.bg);
+  }
+
+  registerAircraftIcons(theme);
+  registerReceiverIcons(theme);
+  updateLegendSwatches(theme);
+
+  // Covers the initial convergence call, which is not a click on either
+  // radio - without this the switcher would show "Dark" selected even after
+  // a reload restored a persisted "radar".
+  for (const radio of document.querySelectorAll('input[name="theme"]')) {
+    radio.checked = radio.value === id;
+  }
+  updateBasemapControls();
+}
+
 function buildFilterPanels() {
   const types = Object.entries(AIRCRAFT_TYPES).map(([code, name]) => [Number(code), name]);
   fillPanel($("options-type"), types, state.hiddenTypes, "type");
   fillPanel($("options-source"), SOURCES.map((s) => [s, s]), state.hiddenSources, "source");
+  fillPanel(
+    $("options-airspace"),
+    [
+      ...Object.entries(AIRSPACE_KINDS).map(([code, name]) => [code, `${code} · ${name}`]),
+      [AERODROME_PANEL_VALUE, "Aerodromes"],
+    ],
+    state.hiddenAirspace,
+    "airspace"
+  );
 }
 
 function fillPanel(container, entries, hidden, kind) {
@@ -1062,12 +1680,37 @@ function applyFilters() {
   for (const layer of FILTERED_LAYERS) {
     if (map.getLayer(layer)) map.setFilter(layer, expression);
   }
+
+  // Airspace filters on its own property and its own layers: it shares nothing
+  // with the aircraft expression above, and a hidden aircraft type must not
+  // take a CTR off the map with it. AERODROME is excluded here - it is not a
+  // value the airspace source's "kind" property ever holds, it is handled
+  // below instead.
+  const hiddenKinds = [...state.hiddenAirspace].filter((k) => k !== AERODROME_PANEL_VALUE);
+  const airspace = hiddenKinds.length
+    ? ["!", ["in", ["get", "kind"], ["literal", hiddenKinds]]]
+    : null;
+  for (const layer of ["airspace-fill", "airspace-line", "airspace-label"]) {
+    if (map.getLayer(layer)) map.setFilter(layer, airspace);
+  }
+
+  // Aerodromes share the panel but are an on/off layer toggle rather than a
+  // per-feature filter: a reference point is either wanted or not, there is no
+  // slice of it worth keeping.
+  const aerodromesVisible = !state.hiddenAirspace.has(AERODROME_PANEL_VALUE);
+  for (const layer of ["aerodromes", "aerodrome-label"]) {
+    if (map.getLayer(layer)) {
+      map.setLayoutProperty(layer, "visibility", aerodromesVisible ? "visible" : "none");
+    }
+  }
+
   updateFilterBadges();
   updateFilterCounts();
 }
 
 function updateFilterBadges() {
-  for (const [kind, hidden] of [["type", state.hiddenTypes], ["source", state.hiddenSources]]) {
+  for (const [kind, hidden] of [["type", state.hiddenTypes], ["source", state.hiddenSources],
+                                ["airspace", state.hiddenAirspace]]) {
     const button = $(`btn-${kind}`);
     button.classList.toggle("filtered", hidden.size > 0);
     $(`badge-${kind}`).textContent = hidden.size ? `${hidden.size} hidden` : "";
@@ -1086,6 +1729,9 @@ function updateFilterCounts() {
   }
   paintCounts($("options-type"), byType, (v) => Number(v));
   paintCounts($("options-source"), bySource, (v) => v);
+  // Airspace counts are fixed by the AIP rather than by what is flying, so they
+  // come from the loaded file instead of the rendered aircraft.
+  paintCounts($("options-airspace"), state.airspaceCounts, (v) => v);
 }
 
 function paintCounts(container, counts, cast) {
@@ -1096,10 +1742,48 @@ function paintCounts(container, counts, cast) {
   }
 }
 
+/** Keeps the legend's swatches truthful to whatever the map is actually
+ *  drawing right now. The legend's own frame - font, panel, collapse button -
+ *  never changes between themes, only these colours (and, for the two
+ *  ground-station keys, the glyph itself) do.
+ */
+function updateLegendSwatches(theme) {
+  const setSwatch = (className, style) => {
+    const el = document.querySelector(`.key.${className}`);
+    if (el) Object.assign(el.style, style);
+  };
+
+  setSwatch("aircraft", { background: theme.aircraft });
+  setSwatch("selected", { background: theme.selected });
+  setSwatch("aerodrome", { borderColor: theme.aerodrome });
+  for (const kind of ["CTR", "CTA", "TMA"]) {
+    const colour = theme.airspace ? theme.airspace[kind] : theme.airspaceUniform;
+    setSwatch(kind.toLowerCase(), { borderColor: colour, background: colour + "18" });
+  }
+
+  // These two change shape as well as colour in the radar theme, so they are
+  // drawn from the same functions as the map's own icon rather than styled
+  // with CSS - one shape definition, not two. Legend size is smaller than the
+  // map's ICON_PIXELS since it never needs to survive being scaled down.
+  const drawStation = theme.receiverIconKind === "square"
+    ? (ctx, size, colour) => drawSquare(ctx, colour, size)
+    : (ctx, size, colour) => drawStationDot(ctx, colour, theme.bg, size);
+  for (const [className, colour] of [["online", theme.receiverOnline], ["offline", theme.receiverOffline]]) {
+    const el = document.querySelector(`.key.${className}`);
+    if (!el) continue;
+    const canvas = makeIconCanvas((ctx, size) => drawStation(ctx, size, colour), 32);
+    Object.assign(el.style, {
+      background: `center / contain no-repeat url(${canvas.toDataURL()})`,
+      border: "none",
+      borderRadius: "0",
+    });
+  }
+}
+
 function togglePanel(kind) {
-  for (const other of ["type", "source"]) {
-    const panel = $(`panel-${other}`);
-    if (other === kind) panel.toggleAttribute("hidden");
+  const target = $(`panel-${kind}`);
+  for (const panel of document.querySelectorAll(".filter-panel")) {
+    if (panel === target) panel.toggleAttribute("hidden");
     else panel.setAttribute("hidden", "");
   }
 }
@@ -1150,8 +1834,18 @@ function setPresetRange(hours) {
   $("from").value = iso(new Date(now.getTime() - hours * 3600 * 1000));
 }
 
-$("btn-type").onclick = (e) => { e.stopPropagation(); togglePanel("type"); };
-$("btn-source").onclick = (e) => { e.stopPropagation(); togglePanel("source"); };
+// What each filter panel hides, and everything it could hide. Keyed by the
+// data-all/data-none value on its buttons, so adding a panel is one entry here
+// rather than another branch in three places.
+const FILTER_SETS = {
+  type: [state.hiddenTypes, () => Object.keys(AIRCRAFT_TYPES).map(Number)],
+  source: [state.hiddenSources, () => SOURCES],
+  airspace: [state.hiddenAirspace, () => [...Object.keys(AIRSPACE_KINDS), AERODROME_PANEL_VALUE]],
+};
+
+for (const kind of Object.keys(FILTER_SETS)) {
+  $(`btn-${kind}`).onclick = (e) => { e.stopPropagation(); togglePanel(kind); };
+}
 for (const panel of document.querySelectorAll(".filter-panel")) {
   panel.onclick = (e) => e.stopPropagation();
 }
@@ -1161,16 +1855,45 @@ document.addEventListener("click", () => {
 for (const button of document.querySelectorAll("[data-all], [data-none]")) {
   button.onclick = () => {
     const kind = button.dataset.all ?? button.dataset.none;
-    const hidden = kind === "type" ? state.hiddenTypes : state.hiddenSources;
+    const [hidden, values] = FILTER_SETS[kind];
     hidden.clear();
-    if (button.dataset.none) {
-      const values = kind === "type" ? Object.keys(AIRCRAFT_TYPES).map(Number) : SOURCES;
-      for (const v of values) hidden.add(v);
-    }
+    if (button.dataset.none) for (const value of values()) hidden.add(value);
     buildFilterPanels();
     applyFilters();
   };
 }
+
+// A single-select choice rather than a filter, so it sits outside FILTER_SETS
+// - there is no "All"/"None" to wire, just a button to open the panel and a
+// pair of radios to act on immediately, matching how the filter panels apply
+// on click rather than waiting for an explicit confirm.
+$("btn-theme").onclick = (e) => { e.stopPropagation(); togglePanel("theme"); };
+for (const radio of document.querySelectorAll('input[name="theme"]')) {
+  radio.onchange = () => {
+    applyTheme(radio.value);
+    $("panel-theme").setAttribute("hidden", "");
+  };
+}
+
+// Left open on change, unlike the theme radios above - a reader adjusting the
+// slider wants to see the effect immediately, which closing the panel would
+// hide.
+$("basemap-toggle").onchange = (e) => {
+  state.basemapVisible = e.target.checked;
+  try { localStorage.setItem(BASEMAP_VISIBLE_KEY, String(state.basemapVisible)); } catch { /* private mode, quota, etc. */ }
+  updateBasemap();
+  updateBasemapControls();
+};
+$("basemap-opacity").oninput = (e) => {
+  state.basemapOpacity = Number(e.target.value) / 100;
+  try { localStorage.setItem(BASEMAP_OPACITY_KEY, String(state.basemapOpacity)); } catch { /* private mode, quota, etc. */ }
+  updateBasemap();
+};
+
+$("legend-toggle").onclick = () => {
+  const open = $("legend").classList.toggle("collapsed") === false;
+  $("legend-toggle").setAttribute("aria-expanded", String(open));
+};
 
 $("mode-live").onclick = () => setMode("live");
 $("mode-playback").onclick = () => setMode("playback");
