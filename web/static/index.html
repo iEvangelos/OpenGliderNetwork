@@ -60,24 +60,26 @@
       </div>
     </div>
     <div class="filter">
-      <button id="btn-theme" class="filter-btn">Theme ▾</button>
-      <div class="filter-panel" id="panel-theme" hidden>
+      <button id="btn-view" class="filter-btn">View ▾</button>
+      <div class="filter-panel" id="panel-view" hidden>
         <div class="filter-options" id="options-theme">
-          <label><input type="radio" name="theme" value="dark" checked> Dark</label>
+          <label><input type="radio" name="theme" value="dark" checked> Simple</label>
           <label><input type="radio" name="theme" value="radar"> Radar</label>
         </div>
         <div class="basemap-controls" id="basemap-controls" hidden>
           <label class="toggle"><input type="checkbox" id="basemap-toggle"> Show basemap</label>
           <input type="range" id="basemap-opacity" min="5" max="60" step="5" value="15" aria-label="Basemap opacity">
         </div>
+        <div class="filter-options view-display">
+          <label class="toggle"><input type="checkbox" id="show-receivers" checked> Ground stations</label>
+          <label class="toggle"><input type="checkbox" id="show-trails" checked> Trail dots</label>
+          <button id="reset-labels">Reset label positions</button>
+        </div>
       </div>
     </div>
   </div>
 
   <div class="group right">
-    <label class="toggle"><input type="checkbox" id="show-receivers" checked> Ground stations</label>
-    <label class="toggle"><input type="checkbox" id="show-trails" checked> Trails</label>
-    <button id="reset-labels">Reset labels</button>
     <span id="status">connecting…</span>
   </div>
 </header>

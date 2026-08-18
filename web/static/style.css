@@ -180,6 +180,16 @@ input[type="datetime-local"] {
 .basemap-controls input[type="range"] { flex: 1; accent-color: var(--accent); }
 .basemap-controls input[type="range"]:disabled { opacity: .4; }
 
+/* Display toggles/actions inside the View menu, below the style choice - the
+   same divider language as .basemap-controls above so a menu with both open
+   (radar theme) reads as three stacked sections, not two competing ones. */
+.view-display {
+  margin-top: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+.view-display #reset-labels { margin-top: 6px; align-self: flex-start; }
+
 /* ---- legend ---- */
 
 /* Collapsed to a single button by default. The key is a thing you consult once

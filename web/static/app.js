@@ -51,7 +51,7 @@ const AIRSPACE_KINDS = {
 // represented here at all.
 const THEMES = {
   dark: {
-    id: "dark", label: "Dark",
+    id: "dark", label: "Simple",
     bg: "#0d1117",
     // null background means "restore whatever the basemap's own background
     // layer originally painted", captured once at startup. Whether the
@@ -2127,16 +2127,16 @@ for (const button of document.querySelectorAll("[data-all], [data-none]")) {
   };
 }
 
-// A single-select choice rather than a filter, so it sits outside FILTER_SETS
-// - there is no "All"/"None" to wire, just a button to open the panel and a
-// pair of radios to act on immediately, matching how the filter panels apply
-// on click rather than waiting for an explicit confirm.
-$("btn-theme").onclick = (e) => { e.stopPropagation(); togglePanel("theme"); };
+// The map-style radios are a single-select choice rather than a filter, so
+// they sit outside FILTER_SETS - there is no "All"/"None" to wire, just a
+// button to open the panel and a pair of radios to act on immediately. The
+// View panel also holds the display toggles and the label-reset button
+// below, so - unlike a plain single-purpose picker - nothing in here closes
+// it on change; only clicking outside does (same reasoning as the basemap
+// opacity slider: a reader adjusting one control still wants to see the rest).
+$("btn-view").onclick = (e) => { e.stopPropagation(); togglePanel("view"); };
 for (const radio of document.querySelectorAll('input[name="theme"]')) {
-  radio.onchange = () => {
-    applyTheme(radio.value);
-    $("panel-theme").setAttribute("hidden", "");
-  };
+  radio.onchange = () => applyTheme(radio.value);
 }
 
 // Left open on change, unlike the theme radios above - a reader adjusting the
