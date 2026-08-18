@@ -20,6 +20,7 @@
   <div class="group" id="range-controls" hidden>
     <label>From <input type="datetime-local" id="from"></label>
     <label>To <input type="datetime-local" id="to"></label>
+    <span id="availability-hint" class="muted"></span>
     <button id="load">Load</button>
     <span class="preset-group">
       <button class="preset" data-hours="1">1h</button>
@@ -27,6 +28,7 @@
       <button class="preset" data-hours="12">12h</button>
       <button class="preset" data-hours="24">24h</button>
     </span>
+    <progress id="load-progress" hidden></progress>
   </div>
 
   <div class="group">
@@ -75,6 +77,7 @@
   <div class="group right">
     <label class="toggle"><input type="checkbox" id="show-receivers" checked> Ground stations</label>
     <label class="toggle"><input type="checkbox" id="show-trails" checked> Trails</label>
+    <button id="reset-labels">Reset labels</button>
     <span id="status">connecting…</span>
   </div>
 </header>

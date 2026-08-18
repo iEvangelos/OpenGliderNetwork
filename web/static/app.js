@@ -162,6 +162,13 @@ function initialBasemapOpacity() {
 // by hand wherever the two are combined.
 const AERODROME_PANEL_VALUE = "AERODROME";
 
+// Right-drag label repositioning (see wireLabelDrag) converts a pixel offset
+// to the "text-offset" layout property's em units by dividing by this - it
+// must match the layer's own "text-size" or a drag would move the label a
+// different distance than the cursor.
+const AIRCRAFT_TEXT_SIZE = 11;
+const DEFAULT_LABEL_OFFSET = [0, 1.2];
+
 // Breadcrumbs behind every aircraft, giving direction of travel at a glance
 // without a line per aircraft turning the map into a ball of wool.
 const TRAIL_DOTS = 6;
@@ -269,6 +276,8 @@ const state = {
   theme: initialTheme(),
   basemapVisible: initialBasemapVisible(),
   basemapOpacity: initialBasemapOpacity(),
+  availability: null,       // { earliestMs, latestMs } - bounds of captured history
+  labelOffsets: new Map(),  // address -> [dx, dy] em offset, from right-drag (wireLabelDrag)
 };
 
 const $ = (id) => document.getElementById(id);
@@ -304,9 +313,15 @@ async function initMap() {
     center: [-0.6, 51.5],
     zoom: 7,
     attributionControl: { compact: true },
+    // The right mouse button is repurposed below for dragging a label off its
+    // aircraft, so the built-in rotate-on-right-drag gesture would fight it.
+    dragRotate: false,
   });
   map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "bottom-right");
   map.addControl(new maplibregl.ScaleControl({ unit: "metric" }), "bottom-right");
+  // Otherwise the browser's own context menu pops up wherever a right-click
+  // drag ends.
+  map.getCanvasContainer().addEventListener("contextmenu", (e) => e.preventDefault());
 
   map.on("error", (e) => {
     // A style that fails to load leaves a blank page with no explanation, which
@@ -411,6 +426,24 @@ async function initMap() {
       },
     });
 
+    // Connects a dragged label back to its aircraft (see wireLabelDrag /
+    // updateLabelLeaders) so it's still clear which one it belongs to once
+    // it's no longer sitting right on top of the icon. Added just below
+    // "aircraft" so its endpoints tuck under the icon and label rather than
+    // drawing over them.
+    map.addSource("label-leaders", emptySource());
+    map.addLayer({
+      id: "label-leaders",
+      type: "line",
+      source: "label-leaders",
+      layout: { "line-cap": "round" },
+      paint: {
+        "line-color": aircraftTextColorExpr(THEMES.dark),
+        "line-width": 1,
+        "line-opacity": 0.85,
+      },
+    });
+
     map.addSource("aircraft", emptySource());
     map.addLayer({
       id: "aircraft",
@@ -426,16 +459,23 @@ async function initMap() {
         "icon-size": aircraftIconSizeExpr(THEMES.dark),
         "text-field": ["get", "label"],
         "text-font": THEMES.dark.fontStack,
-        "text-size": 11,
-        "text-offset": [0, 1.2],
+        "text-size": AIRCRAFT_TEXT_SIZE,
+        "text-offset": textOffsetExpr(),
         "text-anchor": "top",
         // The three lines of the data block are one object, not three labels
         // that happen to be stacked: ragged centring and default leading would
         // read as the latter.
         "text-justify": "left",
         "text-line-height": 1.1,
-        "text-allow-overlap": false,
-        "text-optional": true,
+        // Matches icon-allow-overlap above rather than the usual "hide what
+        // doesn't fit" collision behaviour: with this false (the previous
+        // setting) and text-optional true, a label whose box happened to
+        // touch a neighbour's - inevitable with real traffic density - was
+        // dropped outright while its icon stayed put, for as long as the
+        // collision persisted (observed lasting well over a second, not a
+        // brief transition). The return already tolerates overlap; the label
+        // needs to as well, so it degrades to "crowded" rather than "gone".
+        "text-allow-overlap": true,
       },
       paint: {
         "text-color": aircraftTextColorExpr(THEMES.dark),
@@ -466,6 +506,11 @@ async function initMap() {
     map.on("click", (e) => {
       if (!map.queryRenderedFeatures(e.point, { layers: ["aircraft"] }).length) select(null);
     });
+    wireLabelDrag();
+    // text-offset is pixel-fixed, not geographic, so a leader line's endpoint
+    // has to be recomputed on every pan/zoom too, not just when a drag or a
+    // new aircraft position changes it.
+    map.on("move", updateLabelLeaders);
 
     // Must come after the sources exist. Called before load, setData was a no-op
     // on an undefined source and the stations silently never appeared.
@@ -481,6 +526,9 @@ async function initMap() {
 
     refreshReceivers();
     setInterval(refreshReceivers, 60000);
+
+    loadAvailability();
+    setInterval(loadAvailability, 60000);
 
     startLive();
     requestAnimationFrame(tick);
@@ -675,6 +723,25 @@ const aircraftTextColorExpr = (theme) =>
   ["case", currentSelectionFilter(), theme.selected, theme.aircraft];
 const trailDotsColorExpr = (theme) =>
   ["case", currentSelectionFilter(), theme.selected, theme.trail];
+
+/** Built as a "match" on address rather than reading an offset out of each
+ *  feature's own properties: GeoJSON sources go through the same tiling
+ *  MapLibre uses for real vector tiles, which - like the vector tile spec
+ *  itself - only preserves scalar (string/number/boolean) property values;
+ *  an array-valued property silently comes back as its string representation
+ *  (confirmed directly: reading it back gave the string "[0,1.2]", not an
+ *  array), which text-offset then can't use. Embedding each offset as a
+ *  ["literal", ...] branch here instead keeps it inside the style expression
+ *  itself, which never goes through that pipeline. Rebuilt and reapplied via
+ *  setLayoutProperty whenever a drag moves a label (see wireLabelDrag) - the
+ *  same pattern the selection-expression builders above already use for
+ *  state that changes after the layer is created. */
+function textOffsetExpr() {
+  if (state.labelOffsets.size === 0) return ["literal", DEFAULT_LABEL_OFFSET];
+  const branches = [];
+  for (const [address, offset] of state.labelOffsets) branches.push(address, ["literal", offset]);
+  return ["match", ["get", "address"], ...branches, ["literal", DEFAULT_LABEL_OFFSET]];
+}
 
 /** A same-size canvas, drawn by the given callback. Every icon in the app -
  *  fetched-and-tinted or hand-drawn - is built through this one path, so a
@@ -874,6 +941,65 @@ async function api(path) {
   return response.json();
 }
 
+/** Like api(), but streams the body so onProgress can report bytes received as
+ *  they arrive - the only way to show real loading progress, since the
+ *  response is one JSON blob rather than something with a known item count
+ *  up front. Reports raw byte counts rather than a percentage: the browser
+ *  transparently gunzips the response, so the bytes read here are already
+ *  decoded and don't line up with the gzip Content-Length header - a ratio
+ *  against that header would jump past 100% partway through, not stay at it. */
+async function apiWithProgress(path, onProgress) {
+  const response = await fetch(`${API}${path}`);
+  if (!response.ok) {
+    let detail = response.statusText;
+    try { detail = (await response.json()).detail ?? detail; } catch { /* not json */ }
+    throw new Error(detail);
+  }
+  if (!response.body) return response.json(); // no streaming support - just await it whole
+
+  const reader = response.body.getReader();
+  const chunks = [];
+  let received = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    chunks.push(value);
+    received += value.length;
+    onProgress(received);
+  }
+  const merged = new Uint8Array(received);
+  let offset = 0;
+  for (const chunk of chunks) { merged.set(chunk, offset); offset += chunk.length; }
+  return JSON.parse(new TextDecoder().decode(merged));
+}
+
+/** Bounds of captured history, used to keep the playback pickers from ever
+ *  offering a date/time nothing was recorded for. Refreshed periodically since
+ *  "latest" keeps moving as ingestion continues. */
+async function loadAvailability() {
+  let data;
+  try {
+    data = await api("/availability");
+  } catch {
+    return; // Non-fatal: pickers just stay unconstrained if this fails.
+  }
+  if (!data.earliest || !data.latest) return; // nothing captured yet
+  state.availability = { earliestMs: Date.parse(data.earliest), latestMs: Date.parse(data.latest) };
+  applyAvailabilityToPickers();
+}
+
+function applyAvailabilityToPickers() {
+  const a = state.availability;
+  if (!a) return;
+  const iso = (ms) => new Date(ms).toISOString().slice(0, 16);
+  for (const id of ["from", "to"]) {
+    $(id).min = iso(a.earliestMs);
+    $(id).max = iso(a.latestMs);
+  }
+  const fmt = (ms) => new Date(ms).toISOString().replace("T", " ").slice(0, 16) + "Z";
+  $("availability-hint").textContent = `data: ${fmt(a.earliestMs)} – ${fmt(a.latestMs)}`;
+}
+
 async function refreshReceivers() {
   try {
     const data = await api("/receivers");
@@ -910,13 +1036,17 @@ async function pollLive() {
     const [live, health] = await Promise.all([api("/live"), api("/health")]);
     state.live = live;
     recordHistory(live.aircraft);
-    setStatus(
-      health.ingest_stalled
-        ? `ingest stalled (${health.data_age_seconds}s)`
-        : `${live.count} aircraft · live`,
-      health.ingest_stalled ? "stalled" : ""
-    );
+    // A poll started just before switching to Playback can still resolve
+    // after the switch; without this guard its status text would clobber
+    // whatever loadPlayback() has since shown (loading progress, or the
+    // finished summary).
     if (state.mode === "live") {
+      setStatus(
+        health.ingest_stalled
+          ? `ingest stalled (${health.data_age_seconds}s)`
+          : `${live.count} aircraft · live`,
+        health.ingest_stalled ? "stalled" : ""
+      );
       const aircraft = live.aircraft.map(toStateFromLive);
       renderAircraft(aircraft);
       extendTrack(aircraft);
@@ -1109,11 +1239,24 @@ async function loadPlayback() {
   if (!from || !to) return showError("Pick both a start and an end time.");
 
   $("load").disabled = true;
-  setStatus("loading…");
+  $("load-progress").removeAttribute("hidden");
+  const started = Date.now();
+  let bytesReceived = 0;
+  const tick = () => {
+    const secs = Math.round((Date.now() - started) / 1000);
+    setStatus(bytesReceived > 0
+      ? `loading… ${secs}s · ${(bytesReceived / 1024).toFixed(0)} KB`
+      : `loading… ${secs}s`);
+  };
+  tick();
+  const ticker = setInterval(tick, 500);
   try {
     // datetime-local has no timezone; the API treats a naive timestamp as UTC,
     // and the pickers are populated in UTC to match.
-    const data = await api(`/playback?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`);
+    const data = await apiWithProgress(
+      `/playback?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`,
+      (bytes) => { bytesReceived = bytes; },
+    );
 
     const tracks = data.tracks.map((t) => {
       const times = t.points.map((p) => Date.parse(p.t));
@@ -1146,6 +1289,8 @@ async function loadPlayback() {
     showError(`Could not load playback: ${e.message}`);
     setStatus("load failed", "error");
   } finally {
+    clearInterval(ticker);
+    $("load-progress").setAttribute("hidden", "");
     $("load").disabled = false;
   }
 }
@@ -1284,6 +1429,94 @@ function tick(now) {
 
 /* -------------------------------------------------------------- renderer -- */
 
+// MapLibre GeoJSON feature ids are numeric; the hex device address already is
+// one underneath, and parsing it gives a stable, collision-free id per
+// aircraft without inventing a second identifier scheme. Six hex digits tops
+// out at 0xFFFFFF, nowhere near float precision limits.
+const addressId = (address) => parseInt(address, 16);
+
+/** Right-click-drag on an aircraft (its icon or its label - one symbol layer,
+ *  so either grabs it) moves just the label, independent of the icon beneath
+ *  it - for pulling a label clear of a neighbour in crowded traffic. Updates
+ *  state.labelOffsets and reapplies textOffsetExpr() to the layer at most
+ *  once per animation frame, rather than on every raw mousemove. */
+function wireLabelDrag() {
+  let drag = null; // { address, startPx: [x, y], startOffset: [dx, dy] }
+  let pending = false;
+
+  map.on("mousedown", "aircraft", (e) => {
+    if (e.originalEvent.button !== 2) return; // right button only - left is select/pan
+    const address = e.features[0].properties.address;
+    drag = {
+      address,
+      startPx: [e.point.x, e.point.y],
+      startOffset: state.labelOffsets.get(address) ?? DEFAULT_LABEL_OFFSET,
+    };
+    map.getCanvas().style.cursor = "grabbing";
+  });
+
+  map.on("mousemove", (e) => {
+    if (!drag) return;
+    state.labelOffsets.set(drag.address, [
+      drag.startOffset[0] + (e.point.x - drag.startPx[0]) / AIRCRAFT_TEXT_SIZE,
+      drag.startOffset[1] + (e.point.y - drag.startPx[1]) / AIRCRAFT_TEXT_SIZE,
+    ]);
+    if (!pending) {
+      pending = true;
+      requestAnimationFrame(() => {
+        pending = false;
+        map.setLayoutProperty("aircraft", "text-offset", textOffsetExpr());
+        updateLabelLeaders();
+      });
+    }
+  });
+
+  const endDrag = () => {
+    if (!drag) return;
+    drag = null;
+    map.getCanvas().style.cursor = "";
+  };
+  map.on("mouseup", endDrag);
+  map.on("mouseout", endDrag); // pointer left the map entirely while still down
+}
+
+/** The line connecting a dragged label back to its aircraft. Its endpoint
+ *  can't be a fixed lng/lat computed once at drag time: text-offset places a
+ *  label a fixed number of *pixels* from its icon regardless of zoom, so the
+ *  geographic point that currently sits there shifts every time the aircraft
+ *  moves or the view pans/zooms - this recomputes it from the icon's current
+ *  projected position each time it's called (on every drag frame, every
+ *  aircraft re-render, and every map "move"; see the three call sites). */
+function updateLabelLeaders() {
+  const features = [];
+  if (state.labelOffsets.size > 0 && state.rendered) {
+    for (const [address, offset] of state.labelOffsets) {
+      const a = state.rendered.find((r) => r.address === address);
+      if (!a) continue;
+      const iconPx = map.project([a.lon, a.lat]);
+      const labelLngLat = map.unproject([
+        iconPx.x + offset[0] * AIRCRAFT_TEXT_SIZE,
+        iconPx.y + offset[1] * AIRCRAFT_TEXT_SIZE,
+      ]);
+      features.push({
+        type: "Feature",
+        geometry: { type: "LineString", coordinates: [[a.lon, a.lat], [labelLngLat.lng, labelLngLat.lat]] },
+        // type/source so applyFilters()'s expression can hide this along with
+        // the label it points to - otherwise filtering out an aircraft would
+        // leave its leader line dangling with nothing at the other end.
+        properties: { type: a.type ?? 0, source: a.source ?? "Other" },
+      });
+    }
+  }
+  map.getSource("label-leaders")?.setData({ type: "FeatureCollection", features });
+}
+
+function resetLabelOffsets() {
+  state.labelOffsets.clear();
+  map.setLayoutProperty("aircraft", "text-offset", textOffsetExpr());
+  updateLabelLeaders();
+}
+
 function renderAircraft(list) {
   state.rendered = list;
   updateFilterCounts();
@@ -1291,6 +1524,15 @@ function renderAircraft(list) {
     type: "FeatureCollection",
     features: list.map((a) => ({
       type: "Feature",
+      // A stable id, not just a stable *position*, is what this buys: without
+      // one, every setData() (live polls every three seconds, or every frame
+      // during playback) is indistinguishable from replacing the aircraft
+      // with new ones, so MapLibre re-runs label collision from scratch and
+      // the text fades out and back in each time. The icon never showed this
+      // - icon-allow-overlap:true skips collision entirely - which is why
+      // only the label was seen to flicker while the return itself jumped
+      // straight to its new position.
+      id: addressId(a.address),
       geometry: { type: "Point", coordinates: [a.lon, a.lat] },
       properties: {
         address: a.address,
@@ -1305,6 +1547,7 @@ function renderAircraft(list) {
     })),
   });
   renderTrailDots(list);
+  updateLabelLeaders();
   if (state.selected) {
     const chosen = list.find((a) => a.address === state.selected);
     if (chosen) showDetails(chosen);
@@ -1400,6 +1643,7 @@ function select(address) {
   map.setLayoutProperty("aircraft", "icon-size", aircraftIconSizeExpr(theme));
   map.setLayoutProperty("aircraft", "icon-image", aircraftIconImageExpr());
   map.setPaintProperty("aircraft", "text-color", aircraftTextColorExpr(theme));
+  map.setPaintProperty("label-leaders", "line-color", aircraftTextColorExpr(theme));
   map.setPaintProperty("trail-dots", "circle-color", trailDotsColorExpr(theme));
 
   // Abandon whatever the previous selection was showing before anything is
@@ -1591,6 +1835,7 @@ function applyTheme(id) {
   map.setLayoutProperty("aircraft", "text-font", theme.fontStack);
   map.setPaintProperty("aircraft", "text-color", aircraftTextColorExpr(theme));
   map.setPaintProperty("aircraft", "text-halo-color", theme.bg);
+  map.setPaintProperty("label-leaders", "line-color", aircraftTextColorExpr(theme));
 
   if (map.getLayer("airspace-fill")) {
     map.setPaintProperty("airspace-fill", "fill-color", airspaceColour(theme));
@@ -1666,7 +1911,7 @@ function fillPanel(container, entries, hidden, kind) {
  *  feature list, so toggling one costs a repaint and not a re-render of every
  *  track. Applied to everything an aircraft draws, not just its icon, or hiding
  *  a category would leave its trails, breadcrumbs and paths behind. */
-const FILTERED_LAYERS = ["aircraft", "trails", "trail-dots", "track", "track-casing"];
+const FILTERED_LAYERS = ["aircraft", "trails", "trail-dots", "track", "track-casing", "label-leaders"];
 
 function applyFilters() {
   const clauses = ["all"];
@@ -1819,19 +2064,38 @@ function setMode(mode) {
   } else {
     stopLive();
     setPresetRange(1);
+    setActivePreset(1);
     loadPlayback();
   }
 }
 
 function updatePlayButton() { $("play").textContent = state.playing ? "❚❚" : "▶"; }
 
-/** The pickers are UTC, matching the API and the stored data. Local time would
- *  silently shift every query by the offset, and again at the DST change. */
+function setActivePreset(hours) {
+  for (const button of document.querySelectorAll(".preset")) {
+    button.classList.toggle("active", Number(button.dataset.hours) === hours);
+  }
+}
+
+/** The pickers are UTC, matching the API and the stored data - local time
+ *  would silently shift every query by the offset, and again at the DST
+ *  change. Anchored to the current "To" value rather than always "now": that
+ *  lets a preset size a window ending at a time the user already picked
+ *  (e.g. pick a date, then "4h" for the four hours before it), instead of
+ *  discarding a manual selection every time. Falls back to the newest known
+ *  data, then the wall clock, if "To" is empty; clamped to the available
+ *  range either way so a preset can never ask for time nothing was recorded
+ *  for. */
 function setPresetRange(hours) {
-  const now = new Date();
-  const iso = (d) => d.toISOString().slice(0, 16);
-  $("to").value = iso(now);
-  $("from").value = iso(new Date(now.getTime() - hours * 3600 * 1000));
+  const iso = (ms) => new Date(ms).toISOString().slice(0, 16);
+  const bounds = state.availability;
+  const currentTo = $("to").value ? Date.parse($("to").value + "Z") : null;
+  let toMs = currentTo ?? bounds?.latestMs ?? Date.now();
+  if (bounds) toMs = Math.min(Math.max(toMs, bounds.earliestMs), bounds.latestMs);
+  let fromMs = toMs - hours * 3600 * 1000;
+  if (bounds) fromMs = Math.max(fromMs, bounds.earliestMs);
+  $("to").value = iso(toMs);
+  $("from").value = iso(fromMs);
 }
 
 // What each filter panel hides, and everything it could hide. Keyed by the
@@ -1901,7 +2165,18 @@ $("load").onclick = loadPlayback;
 $("details-close").onclick = () => select(null);
 
 for (const button of document.querySelectorAll(".preset")) {
-  button.onclick = () => { setPresetRange(Number(button.dataset.hours)); loadPlayback(); };
+  button.onclick = () => {
+    const hours = Number(button.dataset.hours);
+    setPresetRange(hours);
+    setActivePreset(hours);
+    loadPlayback();
+  };
+}
+
+// A hand-edited field invalidates whichever preset produced the current
+// range, so its highlight would otherwise lie about how the range got there.
+for (const id of ["from", "to"]) {
+  $(id).onchange = () => setActivePreset(null);
 }
 
 for (const button of document.querySelectorAll(".speed")) {
@@ -1927,6 +2202,8 @@ $("scrub").oninput = (e) => {
   state.clock = startMs + (Number(e.target.value) / 1000) * (endMs - startMs);
   renderPlaybackFrame();
 };
+
+$("reset-labels").onclick = resetLabelOffsets;
 
 $("show-receivers").onchange = (e) =>
   map.setLayoutProperty("receivers", "visibility", e.target.checked ? "visible" : "none");

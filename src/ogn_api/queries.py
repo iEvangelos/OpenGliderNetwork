@@ -150,6 +150,12 @@ RECEIVERS_SQL = """
     ORDER BY name
 """
 
+# No retention policy on aircraft_positions (see db/migrations/001), so the
+# earliest row is the true start of history, not a rolling window edge.
+AVAILABILITY_SQL = """
+    SELECT min(time) AS earliest, max(time) AS latest FROM aircraft_positions
+"""
+
 # Bounding box is applied on the generated geography column so the GIST index
 # can be used. Passing NULLs disables it.
 BBOX_PREDICATE = """

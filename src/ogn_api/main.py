@@ -118,6 +118,13 @@ def health() -> dict[str, Any]:
     }
 
 
+@app.get("/availability")
+def availability() -> dict[str, Any]:
+    """Time bounds of the captured history, for constraining a playback picker."""
+    row = fetch(queries.AVAILABILITY_SQL, {})[0]
+    return {"earliest": row["earliest"], "latest": row["latest"]}
+
+
 @app.get("/live")
 def live() -> dict[str, Any]:
     """Most recent position of every aircraft currently being heard."""

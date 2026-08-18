@@ -72,6 +72,10 @@ input[type="datetime-local"] {
 .preset-group { display: flex; gap: 3px; margin-left: 4px; }
 .preset { padding: 4px 8px; font-size: 12px; }
 
+#availability-hint { font-size: 12px; white-space: nowrap; }
+
+#load-progress { width: 80px; height: 6px; accent-color: var(--accent); }
+
 .toggle { cursor: pointer; user-select: none; }
 
 #status { color: var(--muted); font-size: 12px; min-width: 12ch; }
