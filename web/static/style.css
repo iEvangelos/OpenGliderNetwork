@@ -69,6 +69,28 @@ input[type="datetime-local"] {
   color-scheme: dark;
 }
 
+.search-wrap { position: relative; }
+#search {
+  width: 150px;
+  background: #0d1117;
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 5px 9px;
+  font: inherit;
+}
+#search::placeholder { color: var(--muted); }
+
+.search-results { padding: 4px; }
+.search-result {
+  display: flex; align-items: baseline; gap: 10px;
+  padding: 5px 8px; border-radius: 4px; cursor: pointer; color: var(--text);
+}
+.search-result:hover { background: #21262d; }
+.search-result .addr { margin-left: auto; color: var(--muted); font-size: 11px; }
+.search-result.empty { color: var(--muted); cursor: default; }
+.search-result.empty:hover { background: none; }
+
 .preset-group { display: flex; gap: 3px; margin-left: 4px; }
 .preset { padding: 4px 8px; font-size: 12px; }
 

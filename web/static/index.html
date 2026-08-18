@@ -17,6 +17,13 @@
     <button id="mode-playback" class="mode">Playback</button>
   </div>
 
+  <div class="group">
+    <div class="search-wrap">
+      <input type="text" id="search" placeholder="Find aircraft…" autocomplete="off">
+      <div class="filter-panel search-results" id="search-results" hidden></div>
+    </div>
+  </div>
+
   <div class="group" id="range-controls" hidden>
     <label>From <input type="datetime-local" id="from"></label>
     <label>To <input type="datetime-local" id="to"></label>
@@ -33,7 +40,7 @@
 
   <div class="group">
     <div class="filter">
-      <button id="btn-type" class="filter-btn">Aircraft type <span class="badge" id="badge-type"></span> ▾</button>
+      <button id="btn-type" class="filter-btn">Aircraft <span class="badge" id="badge-type"></span> ▾</button>
       <div class="filter-panel" id="panel-type" hidden>
         <div class="filter-actions">
           <button data-all="type">All</button><button data-none="type">None</button>

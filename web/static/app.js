@@ -1666,6 +1666,51 @@ function select(address) {
   if (chosen) showDetails(chosen);
 }
 
+const SEARCH_RESULT_LIMIT = 8;
+
+/** Matches against whatever's currently on screen (state.rendered - the same
+ *  list renderAircraft() last drew), not the full history: the point is
+ *  finding one aircraft among the dozens visible right now, not searching
+ *  every flight ever captured. */
+function searchAircraft(query) {
+  const q = query.trim().toLowerCase();
+  if (!q) return [];
+  return (state.rendered ?? [])
+    .filter((a) =>
+      a.address?.toLowerCase().includes(q) ||
+      a.registration?.toLowerCase().includes(q) ||
+      a.cn?.toLowerCase().includes(q))
+    .slice(0, SEARCH_RESULT_LIMIT);
+}
+
+function renderSearchResults(matches, query) {
+  const el = $("search-results");
+  if (!query.trim()) {
+    el.setAttribute("hidden", "");
+    el.innerHTML = "";
+    return;
+  }
+  el.innerHTML = matches.length
+    ? matches.map((a) => `
+        <div class="search-result" data-address="${escapeHtml(a.address)}">
+          <span>${escapeHtml(a.registration || a.cn || "Unidentified")}</span>
+          <span class="addr mono">${escapeHtml(a.address)}</span>
+        </div>`).join("")
+    : `<div class="search-result empty">No aircraft found</div>`;
+  el.removeAttribute("hidden");
+}
+
+/** Selects the aircraft (as clicking its icon would) and flies the map to it
+ *  - the two things "find" is actually for, together in one step. Keeps
+ *  the current zoom if the reader is already closer than this; only zooms
+ *  *in* to bring a far-off aircraft into view, never out. */
+function jumpToAircraft(address) {
+  const a = (state.rendered ?? []).find((r) => r.address === address);
+  if (!a) return;
+  select(address);
+  map.flyTo({ center: [a.lon, a.lat], zoom: Math.max(map.getZoom(), 11), duration: 800 });
+}
+
 function currentPlaybackStates() {
   if (!state.playback) return [];
   return state.playback.tracks.flatMap((track) => {
@@ -2152,6 +2197,28 @@ $("basemap-opacity").oninput = (e) => {
   state.basemapOpacity = Number(e.target.value) / 100;
   try { localStorage.setItem(BASEMAP_OPACITY_KEY, String(state.basemapOpacity)); } catch { /* private mode, quota, etc. */ }
   updateBasemap();
+};
+
+$("search").oninput = (e) => renderSearchResults(searchAircraft(e.target.value), e.target.value);
+$("search-results").onclick = (e) => {
+  const row = e.target.closest(".search-result[data-address]");
+  if (!row) return;
+  jumpToAircraft(row.dataset.address);
+  $("search").value = "";
+  $("search-results").setAttribute("hidden", "");
+};
+$("search").onkeydown = (e) => {
+  if (e.key === "Escape") {
+    $("search").value = "";
+    $("search-results").setAttribute("hidden", "");
+    $("search").blur();
+  } else if (e.key === "Enter") {
+    const [first] = searchAircraft($("search").value);
+    if (!first) return;
+    jumpToAircraft(first.address);
+    $("search").value = "";
+    $("search-results").setAttribute("hidden", "");
+  }
 };
 
 $("legend-toggle").onclick = () => {
