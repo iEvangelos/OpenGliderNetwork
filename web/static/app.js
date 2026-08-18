@@ -1920,7 +1920,7 @@ function buildFilterPanels() {
   fillPanel(
     $("options-airspace"),
     [
-      ...Object.entries(AIRSPACE_KINDS).map(([code, name]) => [code, `${code} · ${name}`]),
+      ...Object.keys(AIRSPACE_KINDS).map((code) => [code, code]),
       [AERODROME_PANEL_VALUE, "Aerodromes"],
     ],
     state.hiddenAirspace,
