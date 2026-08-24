@@ -3,17 +3,16 @@
 Run against an AIP dataset to produce web/static/airspace.geojson and
 web/static/aerodromes.geojson:
 
-    ogn-airspace EG_AIP_DS_FULL_20260806.xml
+    ogn-airspace data/EG_AIP_DS_FULL_20260806.xml
 
 The AIP is republished every AIRAC cycle (28 days), so this is a manual step
 rather than part of the stack - the boundaries move rarely and the map should
 not depend on a 69 MB file being present at runtime.
 
-The one genuinely awkward part is arcs; see resolve_arc_directions.
+Arcs are the part worth reading before changing anything; see arc_parameters.
 """
 
 import argparse
-import itertools
 import json
 import logging
 import math
@@ -28,6 +27,7 @@ log = logging.getLogger("ogn.airspace")
 
 AIXM = "{http://www.aixm.aero/schema/5.1}"
 GML = "{http://www.opengis.net/gml/3.2}"
+XLINK = "{http://www.w3.org/1999/xlink}"
 
 # Controlled airspace only. The AIP also carries hundreds of danger, restricted
 # and radio-advisory areas, which would bury the traffic the map exists to show.
@@ -41,16 +41,17 @@ EARTH_RADIUS_NM = 3440.065
 ARC_STEP_DEG = 2.0
 MIN_ARC_POINTS = 4
 
-# Brute-forcing arc directions is 2^n per ring. Every ring in the UK AIP has at
-# most four, but the cap keeps a malformed file from hanging the converter.
-MAX_ARCS_BRUTE_FORCE = 6
+# The units every arc in the UK AIP is published in. Anything else would be
+# silently misread as nautical miles and degrees, so it is worth checking.
+RADIUS_UOM = "[nmi_i]"
+ANGLE_UOM = "deg"
 
 # Five decimal places is about a metre - already finer than the AIP's own
 # published accuracy, and it keeps the output a few hundred KB rather than MB.
 COORD_PRECISION = 5
 
-# Rings whose published vertices cross no matter which way the arcs are drawn.
-UNRESOLVED: list[int] = []
+# Rings whose published vertices cross themselves. Reported at the end of a run.
+SELF_INTERSECTING: list[str] = []
 
 
 def destination(lat: float, lon: float, bearing_deg: float, distance_nm: float) -> tuple[float, float]:
@@ -77,31 +78,58 @@ def segment_points(segment: ET.Element) -> list[tuple[float, float]]:
         if pos is not None and pos.text:
             lat, lon = (float(v) for v in pos.text.split())
             points.append((lat, lon))
+    if points:
+        return points
+    # The UK AIP writes every vertex as a pointProperty, but posList is the
+    # commoner GML spelling and costs nothing to accept.
+    pos_list = segment.find(GML + "posList")
+    if pos_list is not None and pos_list.text:
+        values = [float(v) for v in pos_list.text.split()]
+        points = list(zip(values[::2], values[1::2]))
     return points
 
 
 def arc_parameters(segment: ET.Element) -> tuple[float, float, float, float, float]:
     """Centre, radius and start/end bearings of an arc or circle segment.
 
-    Angles are true bearings clockwise from north, not the counterclockwise-
-    from-east convention GML nominally specifies. Checked against the vertices
-    the arcs join: read as bearings the endpoints land a median 80 m from their
-    neighbouring vertex, which is the published coordinate rounding; read the
-    GML way they land tens of nautical miles out.
+    Two things about the angles, both checked against the whole UK AIP:
+
+    They are true bearings clockwise from north, not the counterclockwise-from-
+    east convention GML nominally specifies. Read as bearings, every one of the
+    159 arcs starts within 0.11 nm of the vertex the preceding segment ends on;
+    read the GML way they land tens of nautical miles out.
+
+    Their difference is signed, and that sign is the arc's direction - 91 arcs
+    run clockwise, 68 counterclockwise. The angles are not normalised to
+    [0, 360) for exactly this reason: 15 arcs are published with a negative
+    startAngle or an endAngle past 360 so that the difference still comes out
+    with the right sign across north. Taking that difference modulo 360 turns
+    every counterclockwise arc into its 300-odd degree complement, which is
+    what used to wrap the London City CTR most of the way around Heathrow.
     """
     pos = segment.find(f".//{GML}pos")
     lat, lon = (float(v) for v in pos.text.split())
-    radius = float(segment.find(GML + "radius").text)
+    radius_el = segment.find(GML + "radius")
+    radius = float(radius_el.text)
+    if radius_el.get("uom") != RADIUS_UOM:
+        log.warning(
+            "arc radius in %s, expected %s; treating it as nautical miles",
+            radius_el.get("uom"), RADIUS_UOM,
+        )
     start = segment.find(GML + "startAngle")
     end = segment.find(GML + "endAngle")
+    for angle in (start, end):
+        if angle is not None and angle.get("uom") not in (None, ANGLE_UOM):
+            log.warning("arc angle in %s, expected %s", angle.get("uom"), ANGLE_UOM)
     start_deg = float(start.text) if start is not None else 0.0
     end_deg = float(end.text) if end is not None else 360.0
     return lat, lon, radius, start_deg, end_deg
 
 
-def arc_points(segment: ET.Element, clockwise: bool) -> list[tuple[float, float]]:
+def arc_points(segment: ET.Element) -> list[tuple[float, float]]:
+    """Densify an arc. The sign of endAngle - startAngle gives the direction."""
     lat, lon, radius, start, end = arc_parameters(segment)
-    sweep = (end - start) % 360 if clockwise else -((start - end) % 360)
+    sweep = end - start
     steps = max(MIN_ARC_POINTS, int(abs(sweep) / ARC_STEP_DEG))
     return [destination(lat, lon, start + sweep * i / steps, radius) for i in range(steps + 1)]
 
@@ -124,6 +152,12 @@ def _crosses(a, b, c, d) -> bool:
 
 
 def is_simple(ring: list[tuple[float, float]]) -> bool:
+    """Whether a closed ring is free of self-intersections.
+
+    Reporting only - nothing about the geometry depends on the answer. Eight UK
+    rings fail it, each on a sliver of well under two nautical miles' perimeter
+    where the published vertices at a segment join do not quite line up.
+    """
     edges = len(ring) - 1
     for i in range(edges):
         for j in range(i + 2, edges):
@@ -134,98 +168,46 @@ def is_simple(ring: list[tuple[float, float]]) -> bool:
     return True
 
 
-def resolve_arc_directions(segments: list[ET.Element]) -> list[bool]:
-    """Decide which way round each arc in a ring is drawn.
+def segment_coordinates(segment: ET.Element) -> list[tuple[float, float]]:
+    """One segment's vertices, whatever kind of segment it is."""
+    if segment.tag == GML + "ArcByCenterPoint":
+        return arc_points(segment)
+    if segment.tag == GML + "CircleByCenterPoint":
+        return circle_points(segment)
+    return segment_points(segment)
 
-    AIXM records an arc as a centre, a radius and two bearings, which fixes both
-    endpoints but not which of the two possible arcs joins them. Nothing in the
-    file says: there is no direction attribute, and neither "always clockwise"
-    nor "always the minor arc" holds - the UK AIP contains genuine major arcs
-    where a CTA wraps most of the way round an airport, and genuine minor ones
-    whose bearings happen to be ordered the other way.
 
-    What does hold is that an airspace boundary cannot cross itself. So try both
-    directions for every arc and keep the combinations that close into a simple
-    ring; where several do, prefer the smaller sweep, which is the commoner
-    shape by a wide margin. This resolves every ring in the UK AIP.
+def _snap_joins(segments: list[ET.Element], parts: list[list[tuple[float, float]]]) -> None:
+    """Close the gaps where an arc meets its neighbours.
+
+    The published bearings put an arc's endpoints up to 200 m from the vertex
+    they are meant to meet, purely from rounding. Straight segments carry
+    published coordinates so they win the join; between two arcs the earlier one
+    wins, which is arbitrary but consistent. Joins are walked cyclically, so the
+    one where the ring closes gets snapped like any other.
     """
-    arcs = [i for i, s in enumerate(segments) if s.tag == GML + "ArcByCenterPoint"]
-    if not arcs:
-        return []
-    if len(arcs) > MAX_ARCS_BRUTE_FORCE:
-        log.warning("ring has %d arcs; defaulting each to the minor sweep", len(arcs))
-        return [_minor_is_clockwise(segments[i]) for i in arcs]
-
-    fixed = {i: segment_points(s) for i, s in enumerate(segments) if i not in arcs}
-    candidates = []
-    for combo in itertools.product([True, False], repeat=len(arcs)):
-        ring = _assemble(segments, arcs, fixed, combo)
-        if len(ring) >= 4 and is_simple(ring):
-            candidates.append(combo)
-
-    if not candidates:
-        # No combination closes cleanly, so the crossing is in the source rather
-        # than in the choice of arc: the published vertices themselves cross.
-        # Counted and reported at the end rather than dropped, since the shape
-        # is still broadly right and a missing CTR would be worse than a rough
-        # one. Eight rings in the UK AIP land here.
-        UNRESOLVED.append(len(arcs))
-        return [_minor_is_clockwise(segments[i]) for i in arcs]
-
-    return list(min(candidates, key=lambda c: _total_sweep(segments, arcs, c)))
-
-
-def _minor_is_clockwise(segment: ET.Element) -> bool:
-    _, _, _, start, end = arc_parameters(segment)
-    return ((end - start) % 360) <= 180
-
-
-def _total_sweep(segments, arcs, combo) -> float:
-    total = 0.0
-    for i, clockwise in zip(arcs, combo):
-        _, _, _, start, end = arc_parameters(segments[i])
-        total += (end - start) % 360 if clockwise else (start - end) % 360
-    return total
-
-
-def _assemble(segments, arcs, fixed, combo) -> list[tuple[float, float]]:
-    """Build one closed ring, snapping each arc's ends onto its neighbours.
-
-    The published bearings put an arc's endpoints up to ~200 m from the vertex
-    they are meant to meet, purely from rounding. Left alone those stubs are
-    real self-intersections at every join, which would defeat the simplicity
-    test that decides the arc directions in the first place.
-    """
-    ring: list[tuple[float, float]] = []
-    for i, segment in enumerate(segments):
-        if i in arcs:
-            points = arc_points(segment, combo[arcs.index(i)])
-            before = next((fixed[p][-1] for p in range(i - 1, -1, -1) if fixed.get(p)), None)
-            after = next((fixed[p][0] for p in range(i + 1, len(segments)) if fixed.get(p)), None)
-            if before:
-                points[0] = before
-            if after:
-                points[-1] = after
-            ring += points
-        else:
-            ring += fixed[i]
-    if len(ring) >= 3 and ring[0] != ring[-1]:
-        ring.append(ring[0])
-    return ring
+    count = len(parts)
+    if count < 2:
+        return
+    is_arc = [segment.tag == GML + "ArcByCenterPoint" for segment in segments]
+    for i in range(count):
+        j = (i + 1) % count
+        if not parts[i] or not parts[j]:
+            continue
+        if is_arc[i] and not is_arc[j]:
+            parts[i][-1] = parts[j][0]
+        elif is_arc[j]:
+            parts[j][0] = parts[i][-1]
 
 
 def ring_coordinates(segments: list[ET.Element]) -> list[tuple[float, float]]:
     """One closed ring, in (lat, lon), from a Curve's ordered segments."""
-    if len(segments) == 1 and segments[0].tag == GML + "CircleByCenterPoint":
-        return circle_points(segments[0])
-
-    arcs = [i for i, s in enumerate(segments) if s.tag == GML + "ArcByCenterPoint"]
-    fixed = {i: segment_points(s) for i, s in enumerate(segments) if i not in arcs}
-    for i, s in enumerate(segments):
-        if s.tag == GML + "CircleByCenterPoint":
-            fixed[i] = circle_points(s)
-    combo = resolve_arc_directions(segments)
-    return _assemble(segments, arcs, fixed, combo)
+    parts = [segment_coordinates(segment) for segment in segments]
+    _snap_joins(segments, parts)
+    ring = [point for part in parts for point in part]
+    if len(ring) >= 3 and ring[0] != ring[-1]:
+        ring.append(ring[0])
+    return ring
 
 
 def signed_area(ring: list[tuple[float, float]]) -> float:
@@ -237,18 +219,20 @@ def signed_area(ring: list[tuple[float, float]]) -> float:
 
 
 def format_limit(value: str | None, uom: str | None, reference: str | None) -> str | None:
-    """A vertical limit as a pilot would write it: FL75, 3500ft, SFC."""
+    """A vertical limit as a pilot would write it: FL75, 3,500ft, SFC."""
     if value is None:
         return None
-    if reference == "SFC":
-        return "SFC"
     if uom == "FL":
         return f"FL{value.lstrip('0') or '0'}"
     try:
-        feet = f"{int(float(value)):,}"
+        feet = int(float(value))
     except ValueError:
         return f"{value} {uom or ''}".strip()
-    return f"{feet}ft" + (f" {reference}" if reference and reference != "MSL" else "")
+    # Only a zero height above the surface is the surface. The AIP also
+    # references non-zero heights to SFC, and those are feet above ground.
+    if reference == "SFC" and feet == 0:
+        return "SFC"
+    return f"{feet:,}ft" + (f" {reference}" if reference and reference != "MSL" else "")
 
 
 def _text(parent: ET.Element, tag: str) -> str | None:
@@ -294,86 +278,134 @@ def aerodrome_feature(element: ET.Element) -> dict[str, Any] | None:
     }
 
 
+def ring_segments(ring_el: ET.Element, label: str) -> list[ET.Element] | None:
+    """A ring's curve segments in order, or None if the ring cannot be read."""
+    segments = []
+    for member in ring_el.findall(f"{GML}curveMember"):
+        if member.get(XLINK + "href"):
+            # A shared boundary held elsewhere in the document. Nothing in the
+            # UK AIP uses one; dropping it silently would leave a ring short of
+            # a whole side, so refuse the feature instead.
+            log.error("%s: curveMember is an xlink to %s", label, member.get(XLINK + "href"))
+            return None
+        found = [child for segs in member.iter(GML + "segments") for child in segs]
+        if not found:
+            log.error("%s: curveMember carries no segments", label)
+            return None
+        segments += found
+    return segments
+
+
+def _ring_coordinates_wound(ring_el: ET.Element, label: str, hole: bool) -> list[list[float]] | None:
+    """One ring as rounded lon/lat pairs, wound the way GeoJSON wants it."""
+    segments = ring_segments(ring_el, label)
+    if segments is None:
+        return None
+    ring = ring_coordinates(segments)
+    if len(ring) < 4:
+        return None
+    if not is_simple(ring):
+        SELF_INTERSECTING.append(label)
+    # GeoJSON wants exterior rings counterclockwise and holes clockwise.
+    if (signed_area(ring) > 0) != hole:
+        ring = ring[::-1]
+    return [[round(lon, COORD_PRECISION), round(lat, COORD_PRECISION)] for lat, lon in ring]
+
+
+def volume_polygons(volume: ET.Element, label: str) -> list[list[list[list[float]]]]:
+    """Every polygon of one airspace volume, exterior ring first, then holes."""
+    polygons = []
+    for patch in volume.iter(GML + "PolygonPatch"):
+        ring_el = patch.find(f"{GML}exterior/{GML}Ring")
+        if ring_el is None:
+            continue
+        exterior = _ring_coordinates_wound(ring_el, label, hole=False)
+        if exterior is None:
+            continue
+        holes = []
+        for ring_el in patch.findall(f"{GML}interior/{GML}Ring"):
+            hole = _ring_coordinates_wound(ring_el, label, hole=True)
+            if hole is not None:
+                holes.append(hole)
+        polygons.append([exterior, *holes])
+    return polygons
+
+
+def volume_limits(volume: ET.Element) -> tuple[str | None, str | None]:
+    """A volume's lower and upper limits, formatted for the map popup."""
+    limits = []
+    for name, reference in (("lowerLimit", "lowerLimitReference"), ("upperLimit", "upperLimitReference")):
+        value = volume.find(AIXM + name)
+        ref = volume.find(AIXM + reference)
+        limits.append(
+            format_limit(
+                value.text if value is not None else None,
+                value.get("uom") if value is not None else None,
+                ref.text if ref is not None else None,
+            )
+        )
+    return limits[0], limits[1]
+
+
+
 def extract(path: Path, wanted: tuple[str, ...]) -> Iterator[tuple[str, dict[str, Any]]]:
     """Yield ("airspace"|"aerodrome", feature) in one pass over the dataset.
 
     One pass because the source is 69 MB; scanning it twice to pick up points
     that sit alongside the polygons would double the only slow part.
     """
+    SELF_INTERSECTING.clear()
     for _, element in ET.iterparse(str(path), events=("end",)):
         if element.tag == AIXM + "AirportHeliportTimeSlice":
-            feature = aerodrome_feature(element)
-            if feature is not None:
-                yield "aerodrome", feature
+            if _text(element, "interpretation") == "BASELINE":
+                feature = aerodrome_feature(element)
+                if feature is not None:
+                    yield "aerodrome", feature
             element.clear()
             continue
 
         if element.tag != AIXM + "AirspaceTimeSlice":
             continue
         kind = _text(element, "type")
-        if kind not in wanted:
+        # A dataset can carry corrections and temporary deltas alongside the
+        # baseline picture; only the baseline describes the airspace as flown.
+        if kind not in wanted or _text(element, "interpretation") != "BASELINE":
             element.clear()
             continue
 
-        polygons = []
-        for patch in element.iter(GML + "PolygonPatch"):
-            for ring_el in patch.findall(f"{GML}exterior/{GML}Ring"):
-                segments = [
-                    child
-                    for member in ring_el.findall(f"{GML}curveMember")
-                    for segs in member.iter(GML + "segments")
-                    for child in segs
-                ]
-                if not segments:
-                    continue
-                ring = ring_coordinates(segments)
-                if len(ring) < 4:
-                    continue
-                # GeoJSON is lon/lat and wants exterior rings counterclockwise.
-                if signed_area(ring) > 0:
-                    ring = ring[::-1]
-                polygons.append(
-                    [[round(lon, COORD_PRECISION), round(lat, COORD_PRECISION)] for lat, lon in ring]
-                )
-
-        if not polygons:
-            log.warning("no geometry for %s %s", kind, _text(element, "name"))
-            element.clear()
-            continue
-
-        volume = next(element.iter(AIXM + "AirspaceVolume"), None)
-        upper = lower = None
-        if volume is not None:
-            u, ur = volume.find(AIXM + "upperLimit"), volume.find(AIXM + "upperLimitReference")
-            low, lr = volume.find(AIXM + "lowerLimit"), volume.find(AIXM + "lowerLimitReference")
-            upper = format_limit(
-                u.text if u is not None else None,
-                u.get("uom") if u is not None else None,
-                ur.text if ur is not None else None,
-            )
-            lower = format_limit(
-                low.text if low is not None else None,
-                low.get("uom") if low is not None else None,
-                lr.text if lr is not None else None,
-            )
-
+        designator = _text(element, "designator")
+        name = _text(element, "name")
+        label = designator or name or "unnamed airspace"
         classification = element.find(f"{AIXM}class/{AIXM}AirspaceLayerClass/{AIXM}classification")
-        yield "airspace", {
-            "type": "Feature",
-            "geometry": (
-                {"type": "Polygon", "coordinates": polygons}
-                if len(polygons) == 1
-                else {"type": "MultiPolygon", "coordinates": [[p] for p in polygons]}
-            ),
-            "properties": {
-                "kind": kind,
-                "name": _text(element, "name"),
-                "designator": _text(element, "designator"),
-                "class": classification.text if classification is not None else None,
-                "lower": lower,
-                "upper": upper,
-            },
-        }
+
+        # One feature per volume: a volume owns both its geometry and its
+        # vertical limits, so pairing the two anywhere else risks labelling one
+        # volume's outline with another's ceiling.
+        found = False
+        for volume in element.iter(AIXM + "AirspaceVolume"):
+            polygons = volume_polygons(volume, label)
+            if not polygons:
+                continue
+            found = True
+            lower, upper = volume_limits(volume)
+            yield "airspace", {
+                "type": "Feature",
+                "geometry": (
+                    {"type": "Polygon", "coordinates": polygons[0]}
+                    if len(polygons) == 1
+                    else {"type": "MultiPolygon", "coordinates": polygons}
+                ),
+                "properties": {
+                    "kind": kind,
+                    "name": name,
+                    "designator": designator,
+                    "class": classification.text if classification is not None else None,
+                    "lower": lower,
+                    "upper": upper,
+                },
+            }
+        if not found:
+            log.warning("no geometry for %s %s", kind, label)
         element.clear()
 
 
@@ -422,12 +454,12 @@ def main(argv: list[str] | None = None) -> int:
             ", ".join(f"{k} {v}" for k, v in sorted(counts.items())) or "nothing",
         )
 
-    if UNRESOLVED:
+    if SELF_INTERSECTING:
         log.warning(
-            "%d of %d airspace rings self-intersect in the source and were drawn "
-            "from their minor arcs; their outlines are approximate",
-            len(UNRESOLVED),
+            "%d of %d airspace rings self-intersect as published: %s",
+            len(SELF_INTERSECTING),
             len(airspace),
+            " ".join(sorted(set(SELF_INTERSECTING))),
         )
     return 0
 

@@ -1,0 +1,1067 @@
+<?xml version='1.0' encoding='utf-8'?>
+<message:AIXMBasicMessage xmlns:aixm="http://www.aixm.aero/schema/5.1" xmlns:gml="http://www.opengis.net/gml/3.2" xmlns:message="http://www.aixm.aero/schema/5.1/message" xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+ <message:hasMember>
+  <aixm:AirportHeliport gml:id="id150087">
+   <gml:identifier codeSpace="urn:uuid:">0585c7ea-dd6f-4a2b-b4a0-05efeb59471c</gml:identifier>
+   <gml:boundedBy xsi:nil="true" nilReason="unknown" />
+   <aixm:timeSlice>
+    <aixm:AirportHeliportTimeSlice gml:id="id146885">
+     <gml:validTime xlink:type="simple">
+      <gml:TimePeriod gml:id="id147004">
+       <gml:beginPosition>2025-12-25T00:00:00Z</gml:beginPosition>
+       <gml:endPosition indeterminatePosition="unknown" />
+      </gml:TimePeriod>
+     </gml:validTime>
+     <aixm:interpretation>BASELINE</aixm:interpretation>
+     <aixm:sequenceNumber>13</aixm:sequenceNumber>
+     <aixm:correctionNumber>0</aixm:correctionNumber>
+     <aixm:featureLifetime xlink:type="simple">
+      <gml:TimePeriod gml:id="id149920">
+       <gml:beginPosition>2018-05-24T00:00:00Z</gml:beginPosition>
+       <gml:endPosition indeterminatePosition="unknown" />
+      </gml:TimePeriod>
+     </aixm:featureLifetime>
+     <aixm:designator>EGLL</aixm:designator>
+     <aixm:name>LONDON HEATHROW</aixm:name>
+     <aixm:locationIndicatorICAO>EGLL</aixm:locationIndicatorICAO>
+     <aixm:designatorIATA xsi:nil="true" nilReason="unknown" />
+     <aixm:type>AH</aixm:type>
+     <aixm:certifiedICAO xsi:nil="true" nilReason="unknown" />
+     <aixm:privateUse xsi:nil="true" nilReason="unknown" />
+     <aixm:controlType xsi:nil="true" nilReason="unknown" />
+     <aixm:fieldElevation uom="FT">82.71</aixm:fieldElevation>
+     <aixm:fieldElevationAccuracy uom="M">0.1</aixm:fieldElevationAccuracy>
+     <aixm:verticalDatum>OTHER:OSGM15</aixm:verticalDatum>
+     <aixm:magneticVariation>1.2256</aixm:magneticVariation>
+     <aixm:magneticVariationAccuracy>0.3668</aixm:magneticVariationAccuracy>
+     <aixm:dateMagneticVariation>2027</aixm:dateMagneticVariation>
+     <aixm:magneticVariationChange>0.1713</aixm:magneticVariationChange>
+     <aixm:referenceTemperature uom="C">20</aixm:referenceTemperature>
+     <aixm:altimeterCheckLocation xsi:nil="true" nilReason="unknown" />
+     <aixm:secondaryPowerSupply xsi:nil="true" nilReason="unknown" />
+     <aixm:windDirectionIndicator xsi:nil="true" nilReason="unknown" />
+     <aixm:landingDirectionIndicator xsi:nil="true" nilReason="unknown" />
+     <aixm:transitionAltitude uom="FT">6000</aixm:transitionAltitude>
+     <aixm:transitionLevel xsi:nil="true" nilReason="unknown" />
+     <aixm:lowestTemperature xsi:nil="true" nilReason="unknown" />
+     <aixm:abandoned xsi:nil="true" nilReason="unknown" />
+     <aixm:certificationDate>2016-04-06</aixm:certificationDate>
+     <aixm:certificationExpirationDate xsi:nil="true" nilReason="unknown" />
+     <aixm:responsibleOrganisation>
+      <aixm:AirportHeliportResponsibilityOrganisation gml:id="id147000">
+       <aixm:timeInterval xsi:nil="true" nilReason="unknown" />
+       <aixm:specialDateAuthority xsi:nil="true" nilReason="unknown" />
+       <aixm:role xsi:nil="true" nilReason="unknown" />
+       <aixm:theOrganisationAuthority xlink:type="simple" xlink:href="urn:uuid:b6a8c640-7153-4693-902a-3c39f48661a4" />
+      </aixm:AirportHeliportResponsibilityOrganisation>
+     </aixm:responsibleOrganisation>
+     <aixm:ARP>
+      <aixm:ElevatedPoint srsName="urn:ogc:def:crs:EPSG::4326" gml:id="id146898">
+       <gml:pos srsName="urn:ogc:def:crs:EPSG::4326">51.477582167 -0.461352417</gml:pos>
+       <aixm:horizontalAccuracy uom="M">0.1</aixm:horizontalAccuracy>
+       <aixm:elevation xsi:nil="true" nilReason="unknown" />
+       <aixm:geoidUndulation uom="FT">150.778</aixm:geoidUndulation>
+       <aixm:verticalDatum xsi:nil="true" nilReason="unknown" />
+       <aixm:verticalAccuracy xsi:nil="true" nilReason="unknown" />
+      </aixm:ElevatedPoint>
+     </aixm:ARP>
+     <aixm:aviationBoundary xsi:nil="true" nilReason="unknown" />
+     <aixm:contact>
+      <aixm:ContactInformation gml:id="id146921">
+       <aixm:name>HEATHROW AIRPORT LIMITED</aixm:name>
+       <aixm:address>
+        <aixm:PostalAddress gml:id="id146936">
+         <aixm:deliveryPoint>The Compass Centre, Nelson Road, Heathrow Airport, Hounslow, TW2 2GW.</aixm:deliveryPoint>
+        </aixm:PostalAddress>
+       </aixm:address>
+       <aixm:networkNode>
+        <aixm:OnlineContact gml:id="id146929">
+         <aixm:network>OTHER:TLX</aixm:network>
+         <aixm:linkage>934892 (HAL)</aixm:linkage>
+        </aixm:OnlineContact>
+       </aixm:networkNode>
+       <aixm:networkNode>
+        <aixm:OnlineContact gml:id="id146930">
+         <aixm:network>AFTN</aixm:network>
+         <aixm:linkage>EGLL</aixm:linkage>
+        </aixm:OnlineContact>
+       </aixm:networkNode>
+       <aixm:phoneFax>
+        <aixm:TelephoneContact gml:id="id146942">
+         <aixm:voice>08700-000123</aixm:voice>
+        </aixm:TelephoneContact>
+       </aixm:phoneFax>
+       <aixm:phoneFax>
+        <aixm:TelephoneContact gml:id="id146945">
+         <aixm:voice>020-8750 2636</aixm:voice>
+        </aixm:TelephoneContact>
+       </aixm:phoneFax>
+       <aixm:phoneFax>
+        <aixm:TelephoneContact gml:id="id146948">
+         <aixm:facsimile>020-8745 4290</aixm:facsimile>
+        </aixm:TelephoneContact>
+       </aixm:phoneFax>
+      </aixm:ContactInformation>
+     </aixm:contact>
+     <aixm:availability>
+      <aixm:AirportHeliportAvailability gml:id="id146970">
+       <aixm:timeInterval>
+        <aixm:Timesheet gml:id="id146974">
+         <aixm:startTime>00:00</aixm:startTime>
+         <aixm:endTime>24:00</aixm:endTime>
+         <aixm:excluded>NO</aixm:excluded>
+        </aixm:Timesheet>
+       </aixm:timeInterval>
+       <aixm:operationalStatus>NORMAL</aixm:operationalStatus>
+       <aixm:usage>
+        <aixm:AirportHeliportUsage gml:id="id146975">
+         <aixm:type>PERMIT</aixm:type>
+         <aixm:selection>
+          <aixm:ConditionCombination gml:id="id146996">
+           <aixm:logicalOperator>OR</aixm:logicalOperator>
+           <aixm:flight>
+            <aixm:FlightCharacteristic gml:id="id146983">
+             <aixm:rule>ALL</aixm:rule>
+            </aixm:FlightCharacteristic>
+           </aixm:flight>
+           <aixm:flight>
+            <aixm:FlightCharacteristic gml:id="id146984">
+             <aixm:origin>ALL</aixm:origin>
+            </aixm:FlightCharacteristic>
+           </aixm:flight>
+           <aixm:flight>
+            <aixm:FlightCharacteristic gml:id="id146985">
+             <aixm:purpose>SCHEDULED</aixm:purpose>
+            </aixm:FlightCharacteristic>
+           </aixm:flight>
+           <aixm:flight>
+            <aixm:FlightCharacteristic gml:id="id146986">
+             <aixm:purpose>NON_SCHEDULED</aixm:purpose>
+            </aixm:FlightCharacteristic>
+           </aixm:flight>
+           <aixm:flight>
+            <aixm:FlightCharacteristic gml:id="id146987">
+             <aixm:purpose>PRIVATE</aixm:purpose>
+            </aixm:FlightCharacteristic>
+           </aixm:flight>
+          </aixm:ConditionCombination>
+         </aixm:selection>
+        </aixm:AirportHeliportUsage>
+       </aixm:usage>
+      </aixm:AirportHeliportAvailability>
+     </aixm:availability>
+    </aixm:AirportHeliportTimeSlice>
+   </aixm:timeSlice>
+  </aixm:AirportHeliport>
+ </message:hasMember>
+ <message:hasMember>
+  <aixm:AirportHeliport gml:id="id150088">
+   <gml:identifier codeSpace="urn:uuid:">03cbf5d9-44c1-46e4-b4a3-0db12dbd4e36</gml:identifier>
+   <gml:boundedBy xsi:nil="true" nilReason="unknown" />
+   <aixm:timeSlice>
+    <aixm:AirportHeliportTimeSlice gml:id="id146280">
+     <gml:validTime xlink:type="simple">
+      <gml:TimePeriod gml:id="id146847">
+       <gml:beginPosition>2026-06-11T00:00:00Z</gml:beginPosition>
+       <gml:endPosition indeterminatePosition="unknown" />
+      </gml:TimePeriod>
+     </gml:validTime>
+     <aixm:interpretation>BASELINE</aixm:interpretation>
+     <aixm:sequenceNumber>11</aixm:sequenceNumber>
+     <aixm:correctionNumber>0</aixm:correctionNumber>
+     <aixm:featureLifetime xlink:type="simple">
+      <gml:TimePeriod gml:id="id149962">
+       <gml:beginPosition>2018-05-24T00:00:00Z</gml:beginPosition>
+       <gml:endPosition indeterminatePosition="unknown" />
+      </gml:TimePeriod>
+     </aixm:featureLifetime>
+     <aixm:designator>EGLC</aixm:designator>
+     <aixm:name>LONDON CITY</aixm:name>
+     <aixm:locationIndicatorICAO>EGLC</aixm:locationIndicatorICAO>
+     <aixm:designatorIATA xsi:nil="true" nilReason="unknown" />
+     <aixm:type>AH</aixm:type>
+     <aixm:certifiedICAO xsi:nil="true" nilReason="unknown" />
+     <aixm:privateUse xsi:nil="true" nilReason="unknown" />
+     <aixm:controlType xsi:nil="true" nilReason="unknown" />
+     <aixm:fieldElevation uom="FT">20.003</aixm:fieldElevation>
+     <aixm:fieldElevationAccuracy uom="M">0.1</aixm:fieldElevationAccuracy>
+     <aixm:verticalDatum>OTHER:OSGM15</aixm:verticalDatum>
+     <aixm:magneticVariation>1.3905</aixm:magneticVariation>
+     <aixm:magneticVariationAccuracy>0.3671</aixm:magneticVariationAccuracy>
+     <aixm:dateMagneticVariation>2027</aixm:dateMagneticVariation>
+     <aixm:magneticVariationChange>0.1699</aixm:magneticVariationChange>
+     <aixm:referenceTemperature uom="C">20</aixm:referenceTemperature>
+     <aixm:altimeterCheckLocation xsi:nil="true" nilReason="unknown" />
+     <aixm:secondaryPowerSupply xsi:nil="true" nilReason="unknown" />
+     <aixm:windDirectionIndicator xsi:nil="true" nilReason="unknown" />
+     <aixm:landingDirectionIndicator xsi:nil="true" nilReason="unknown" />
+     <aixm:transitionAltitude uom="FT">6000</aixm:transitionAltitude>
+     <aixm:transitionLevel xsi:nil="true" nilReason="unknown" />
+     <aixm:lowestTemperature xsi:nil="true" nilReason="unknown" />
+     <aixm:abandoned xsi:nil="true" nilReason="unknown" />
+     <aixm:certificationDate>2016-02-22</aixm:certificationDate>
+     <aixm:certificationExpirationDate xsi:nil="true" nilReason="unknown" />
+     <aixm:responsibleOrganisation>
+      <aixm:AirportHeliportResponsibilityOrganisation gml:id="id146832">
+       <aixm:timeInterval xsi:nil="true" nilReason="unknown" />
+       <aixm:specialDateAuthority xsi:nil="true" nilReason="unknown" />
+       <aixm:role xsi:nil="true" nilReason="unknown" />
+       <aixm:theOrganisationAuthority xlink:type="simple" xlink:href="urn:uuid:b6a8c640-7153-4693-902a-3c39f48661a4" />
+      </aixm:AirportHeliportResponsibilityOrganisation>
+     </aixm:responsibleOrganisation>
+     <aixm:ARP>
+      <aixm:ElevatedPoint srsName="urn:ogc:def:crs:EPSG::4326" gml:id="id146293">
+       <gml:pos srsName="urn:ogc:def:crs:EPSG::4326">51.505231611 0.055175722</gml:pos>
+       <aixm:horizontalAccuracy uom="M">0.1</aixm:horizontalAccuracy>
+       <aixm:elevation xsi:nil="true" nilReason="unknown" />
+       <aixm:geoidUndulation uom="FT">149.112</aixm:geoidUndulation>
+       <aixm:verticalDatum xsi:nil="true" nilReason="unknown" />
+       <aixm:verticalAccuracy xsi:nil="true" nilReason="unknown" />
+      </aixm:ElevatedPoint>
+     </aixm:ARP>
+     <aixm:aviationBoundary xsi:nil="true" nilReason="unknown" />
+     <aixm:contact>
+      <aixm:ContactInformation gml:id="id146449">
+       <aixm:name>LONDON CITY AIRPORT LTD</aixm:name>
+       <aixm:address>
+        <aixm:PostalAddress gml:id="id146519">
+         <aixm:deliveryPoint>Royal Docks, Silvertown, London E16 2PX.</aixm:deliveryPoint>
+        </aixm:PostalAddress>
+       </aixm:address>
+       <aixm:networkNode>
+        <aixm:OnlineContact gml:id="id146478">
+         <aixm:network>AFTN</aixm:network>
+         <aixm:linkage>EGLC</aixm:linkage>
+        </aixm:OnlineContact>
+       </aixm:networkNode>
+       <aixm:phoneFax>
+        <aixm:TelephoneContact gml:id="id146568">
+         <aixm:voice>01489-571177</aixm:voice>
+        </aixm:TelephoneContact>
+       </aixm:phoneFax>
+       <aixm:phoneFax>
+        <aixm:TelephoneContact gml:id="id146571">
+         <aixm:voice>020-7646 0000</aixm:voice>
+        </aixm:TelephoneContact>
+       </aixm:phoneFax>
+       <aixm:phoneFax>
+        <aixm:TelephoneContact gml:id="id146574">
+         <aixm:facsimile>020-7511 1040</aixm:facsimile>
+        </aixm:TelephoneContact>
+       </aixm:phoneFax>
+       <aixm:phoneFax>
+        <aixm:TelephoneContact gml:id="id146577">
+         <aixm:facsimile>020-7511 0248</aixm:facsimile>
+        </aixm:TelephoneContact>
+       </aixm:phoneFax>
+      </aixm:ContactInformation>
+     </aixm:contact>
+     <aixm:availability>
+      <aixm:AirportHeliportAvailability gml:id="id146693">
+       <aixm:operationalStatus>NORMAL</aixm:operationalStatus>
+       <aixm:usage>
+        <aixm:AirportHeliportUsage gml:id="id146738">
+         <aixm:type>PERMIT</aixm:type>
+         <aixm:selection>
+          <aixm:ConditionCombination gml:id="id146815">
+           <aixm:logicalOperator>OR</aixm:logicalOperator>
+           <aixm:flight>
+            <aixm:FlightCharacteristic gml:id="id146768">
+             <aixm:rule>ALL</aixm:rule>
+            </aixm:FlightCharacteristic>
+           </aixm:flight>
+           <aixm:flight>
+            <aixm:FlightCharacteristic gml:id="id146769">
+             <aixm:origin>ALL</aixm:origin>
+            </aixm:FlightCharacteristic>
+           </aixm:flight>
+           <aixm:flight>
+            <aixm:FlightCharacteristic gml:id="id146770">
+             <aixm:purpose>SCHEDULED</aixm:purpose>
+            </aixm:FlightCharacteristic>
+           </aixm:flight>
+           <aixm:flight>
+            <aixm:FlightCharacteristic gml:id="id146771">
+             <aixm:purpose>NON_SCHEDULED</aixm:purpose>
+            </aixm:FlightCharacteristic>
+           </aixm:flight>
+           <aixm:flight>
+            <aixm:FlightCharacteristic gml:id="id146772">
+             <aixm:purpose>PRIVATE</aixm:purpose>
+            </aixm:FlightCharacteristic>
+           </aixm:flight>
+          </aixm:ConditionCombination>
+         </aixm:selection>
+        </aixm:AirportHeliportUsage>
+       </aixm:usage>
+      </aixm:AirportHeliportAvailability>
+     </aixm:availability>
+    </aixm:AirportHeliportTimeSlice>
+   </aixm:timeSlice>
+  </aixm:AirportHeliport>
+ </message:hasMember>
+ <message:hasMember>
+  <aixm:Airspace gml:id="id197301">
+   <gml:identifier codeSpace="urn:uuid:">eef5dbdb-c54d-44f8-9345-0eaacbab55d4</gml:identifier>
+   <gml:boundedBy xsi:nil="true" nilReason="unknown" />
+   <aixm:timeSlice>
+    <aixm:AirspaceTimeSlice gml:id="id169122">
+     <gml:validTime xlink:type="simple">
+      <gml:TimePeriod gml:id="id169262">
+       <gml:beginPosition>2023-05-18T00:00:00Z</gml:beginPosition>
+       <gml:endPosition indeterminatePosition="unknown" />
+      </gml:TimePeriod>
+     </gml:validTime>
+     <aixm:interpretation>BASELINE</aixm:interpretation>
+     <aixm:sequenceNumber>3</aixm:sequenceNumber>
+     <aixm:correctionNumber>0</aixm:correctionNumber>
+     <aixm:featureLifetime xlink:type="simple">
+      <gml:TimePeriod gml:id="id195683">
+       <gml:beginPosition>2018-05-24T00:00:00Z</gml:beginPosition>
+       <gml:endPosition indeterminatePosition="unknown" />
+      </gml:TimePeriod>
+     </aixm:featureLifetime>
+     <aixm:type>CTR</aixm:type>
+     <aixm:designator>EGLL001</aixm:designator>
+     <aixm:localType xsi:nil="true" nilReason="unknown" />
+     <aixm:name>LONDON CTR</aixm:name>
+     <aixm:designatorICAO>NO</aixm:designatorICAO>
+     <aixm:controlType xsi:nil="true" nilReason="unknown" />
+     <aixm:upperLowerSeparation xsi:nil="true" nilReason="unknown" />
+     <aixm:class>
+      <aixm:AirspaceLayerClass gml:id="id169151">
+       <aixm:classification>D</aixm:classification>
+      </aixm:AirspaceLayerClass>
+     </aixm:class>
+     <aixm:protectedRoute xsi:nil="true" nilReason="unknown" />
+     <aixm:geometryComponent>
+      <aixm:AirspaceGeometryComponent gml:id="id169216">
+       <aixm:operation>BASE</aixm:operation>
+       <aixm:operationSequence>1</aixm:operationSequence>
+       <aixm:theAirspaceVolume>
+        <aixm:AirspaceVolume gml:id="id169217">
+         <aixm:upperLimit uom="FT">2500</aixm:upperLimit>
+         <aixm:upperLimitReference>MSL</aixm:upperLimitReference>
+         <aixm:lowerLimit uom="FT">0</aixm:lowerLimit>
+         <aixm:lowerLimitReference>SFC</aixm:lowerLimitReference>
+         <aixm:horizontalProjection>
+          <aixm:Surface srsName="urn:ogc:def:crs:EPSG::4326" gml:id="id169218">
+           <gml:patches>
+            <gml:PolygonPatch interpolation="planar">
+             <gml:exterior>
+              <gml:Ring>
+               <gml:curveMember xlink:type="simple">
+                <gml:Curve gml:id="id169219">
+                 <gml:segments>
+                  <gml:GeodesicString interpolation="geodesic">
+                   <gml:pointProperty xlink:type="simple">
+                    <aixm:Point gml:id="id169220">
+                     <gml:pos>51.60306 -0.69250</gml:pos>
+                     <aixm:horizontalAccuracy xsi:nil="true" nilReason="unknown" />
+                    </aixm:Point>
+                   </gml:pointProperty>
+                   <gml:pointProperty xlink:type="simple">
+                    <aixm:Point gml:id="id169221">
+                     <gml:pos>51.60306 -0.21472</gml:pos>
+                     <aixm:horizontalAccuracy xsi:nil="true" nilReason="unknown" />
+                    </aixm:Point>
+                   </gml:pointProperty>
+                  </gml:GeodesicString>
+                  <gml:ArcByCenterPoint interpolation="circularArcCenterPointWithRadius" numArc="1">
+                   <gml:pointProperty xlink:type="simple">
+                    <aixm:Point gml:id="id169222">
+                     <gml:pos>51.47000 -0.45361</gml:pos>
+                     <aixm:horizontalAccuracy xsi:nil="true" nilReason="unknown" />
+                    </aixm:Point>
+                   </gml:pointProperty>
+                   <gml:radius uom="[nmi_i]">12</gml:radius>
+                   <gml:startAngle uom="deg">48.1381691671761160478126839734613895416259765625</gml:startAngle>
+                   <gml:endAngle uom="deg">131.657997551459999385770061053335666656494140625</gml:endAngle>
+                  </gml:ArcByCenterPoint>
+                  <gml:GeodesicString interpolation="geodesic">
+                   <gml:pointProperty xlink:type="simple">
+                    <aixm:Point gml:id="id169223">
+                     <gml:pos>51.33694 -0.21528</gml:pos>
+                     <aixm:horizontalAccuracy xsi:nil="true" nilReason="unknown" />
+                    </aixm:Point>
+                   </gml:pointProperty>
+                   <gml:pointProperty xlink:type="simple">
+                    <aixm:Point gml:id="id169224">
+                     <gml:pos>51.33694 -0.63333</gml:pos>
+                     <aixm:horizontalAccuracy xsi:nil="true" nilReason="unknown" />
+                    </aixm:Point>
+                   </gml:pointProperty>
+                   <gml:pointProperty xlink:type="simple">
+                    <aixm:Point srsName="urn:ogc:def:crs:EPSG::4326" gml:id="id169225">
+                     <gml:pos srsName="urn:ogc:def:crs:EPSG::4326">51.350796083 -0.709921056</gml:pos>
+                     <aixm:horizontalAccuracy uom="M">30</aixm:horizontalAccuracy>
+                    </aixm:Point>
+                   </gml:pointProperty>
+                  </gml:GeodesicString>
+                  <gml:ArcByCenterPoint interpolation="circularArcCenterPointWithRadius" numArc="1">
+                   <gml:pointProperty xlink:type="simple">
+                    <aixm:Point srsName="urn:ogc:def:crs:EPSG::4326" gml:id="id169226">
+                     <gml:pos srsName="urn:ogc:def:crs:EPSG::4326">51.47000 -0.45361</gml:pos>
+                     <aixm:horizontalAccuracy uom="M">30</aixm:horizontalAccuracy>
+                    </aixm:Point>
+                   </gml:pointProperty>
+                   <gml:radius uom="[nmi_i]">12</gml:radius>
+                   <gml:startAngle uom="deg">233.4627957159837023937143385410308837890625</gml:startAngle>
+                   <gml:endAngle uom="deg">311.86183083282384131962317042052745819091796875</gml:endAngle>
+                  </gml:ArcByCenterPoint>
+                 </gml:segments>
+                </gml:Curve>
+               </gml:curveMember>
+              </gml:Ring>
+             </gml:exterior>
+            </gml:PolygonPatch>
+           </gml:patches>
+           <aixm:horizontalAccuracy xsi:nil="true" nilReason="unknown" />
+          </aixm:Surface>
+         </aixm:horizontalProjection>
+         <aixm:centreline xsi:nil="true" nilReason="unknown" />
+        </aixm:AirspaceVolume>
+       </aixm:theAirspaceVolume>
+      </aixm:AirspaceGeometryComponent>
+     </aixm:geometryComponent>
+    </aixm:AirspaceTimeSlice>
+   </aixm:timeSlice>
+  </aixm:Airspace>
+ </message:hasMember>
+ <message:hasMember>
+  <aixm:Airspace gml:id="id197373">
+   <gml:identifier codeSpace="urn:uuid:">de2b3da2-cbe9-4187-95d5-4a14ef880c93</gml:identifier>
+   <gml:boundedBy xsi:nil="true" nilReason="unknown" />
+   <aixm:timeSlice>
+    <aixm:AirspaceTimeSlice gml:id="id173593">
+     <gml:validTime xlink:type="simple">
+      <gml:TimePeriod gml:id="id177408">
+       <gml:beginPosition>2023-06-15T00:00:00Z</gml:beginPosition>
+       <gml:endPosition indeterminatePosition="unknown" />
+      </gml:TimePeriod>
+     </gml:validTime>
+     <aixm:interpretation>BASELINE</aixm:interpretation>
+     <aixm:sequenceNumber>3</aixm:sequenceNumber>
+     <aixm:correctionNumber>0</aixm:correctionNumber>
+     <aixm:featureLifetime xlink:type="simple">
+      <gml:TimePeriod gml:id="id195407">
+       <gml:beginPosition>2018-05-24T00:00:00Z</gml:beginPosition>
+       <gml:endPosition indeterminatePosition="unknown" />
+      </gml:TimePeriod>
+     </aixm:featureLifetime>
+     <aixm:type>TMA</aixm:type>
+     <aixm:designator>EGBLFST001</aixm:designator>
+     <aixm:localType xsi:nil="true" nilReason="unknown" />
+     <aixm:name>BELFAST TMA 1</aixm:name>
+     <aixm:designatorICAO>NO</aixm:designatorICAO>
+     <aixm:controlType xsi:nil="true" nilReason="unknown" />
+     <aixm:upperLowerSeparation xsi:nil="true" nilReason="unknown" />
+     <aixm:class>
+      <aixm:AirspaceLayerClass gml:id="id174448">
+       <aixm:classification>D</aixm:classification>
+      </aixm:AirspaceLayerClass>
+     </aixm:class>
+     <aixm:protectedRoute xsi:nil="true" nilReason="unknown" />
+     <aixm:geometryComponent>
+      <aixm:AirspaceGeometryComponent gml:id="id175516">
+       <aixm:operation>BASE</aixm:operation>
+       <aixm:operationSequence>1</aixm:operationSequence>
+       <aixm:theAirspaceVolume>
+        <aixm:AirspaceVolume gml:id="id175517">
+         <aixm:upperLimit uom="FL">105</aixm:upperLimit>
+         <aixm:upperLimitReference>STD</aixm:upperLimitReference>
+         <aixm:lowerLimit uom="FT">700</aixm:lowerLimit>
+         <aixm:lowerLimitReference>SFC</aixm:lowerLimitReference>
+         <aixm:horizontalProjection>
+          <aixm:Surface srsName="urn:ogc:def:crs:EPSG::4326" gml:id="id175518">
+           <gml:patches>
+            <gml:PolygonPatch interpolation="planar">
+             <gml:exterior>
+              <gml:Ring>
+               <gml:curveMember xlink:type="simple">
+                <gml:Curve gml:id="id175519">
+                 <gml:segments>
+                  <gml:GeodesicString interpolation="geodesic">
+                   <gml:pointProperty xlink:type="simple">
+                    <aixm:Point gml:id="id175520">
+                     <gml:pos>54.88611 -5.78361</gml:pos>
+                     <aixm:horizontalAccuracy xsi:nil="true" nilReason="unknown" />
+                    </aixm:Point>
+                   </gml:pointProperty>
+                   <gml:pointProperty xlink:type="simple">
+                    <aixm:Point gml:id="id175521">
+                     <gml:pos>54.77556 -5.50667</gml:pos>
+                     <aixm:horizontalAccuracy xsi:nil="true" nilReason="unknown" />
+                    </aixm:Point>
+                   </gml:pointProperty>
+                   <gml:pointProperty xlink:type="simple">
+                    <aixm:Point gml:id="id175522">
+                     <gml:pos>54.40611 -5.95028</gml:pos>
+                     <aixm:horizontalAccuracy xsi:nil="true" nilReason="unknown" />
+                    </aixm:Point>
+                   </gml:pointProperty>
+                   <gml:pointProperty xlink:type="simple">
+                    <aixm:Point gml:id="id175523">
+                     <gml:pos>54.35833 -6.08528</gml:pos>
+                     <aixm:horizontalAccuracy xsi:nil="true" nilReason="unknown" />
+                    </aixm:Point>
+                   </gml:pointProperty>
+                   <gml:pointProperty xlink:type="simple">
+                    <aixm:Point gml:id="id175524">
+                     <gml:pos>54.44278 -6.17167</gml:pos>
+                     <aixm:horizontalAccuracy xsi:nil="true" nilReason="unknown" />
+                    </aixm:Point>
+                   </gml:pointProperty>
+                  </gml:GeodesicString>
+                  <gml:ArcByCenterPoint interpolation="circularArcCenterPointWithRadius" numArc="1">
+                   <gml:pointProperty xlink:type="simple">
+                    <aixm:Point gml:id="id175525">
+                     <gml:pos>54.65750 -6.21583</gml:pos>
+                     <aixm:horizontalAccuracy xsi:nil="true" nilReason="unknown" />
+                    </aixm:Point>
+                   </gml:pointProperty>
+                   <gml:radius uom="[nmi_i]">13</gml:radius>
+                   <gml:startAngle uom="deg">173.16352755947372088485280983150005340576171875</gml:startAngle>
+                   <gml:endAngle uom="deg">328.48464948387032791288220323622226715087890625</gml:endAngle>
+                  </gml:ArcByCenterPoint>
+                  <gml:GeodesicString interpolation="geodesic">
+                   <gml:pointProperty xlink:type="simple">
+                    <aixm:Point gml:id="id175526">
+                     <gml:pos>54.84167 -6.41167</gml:pos>
+                     <aixm:horizontalAccuracy xsi:nil="true" nilReason="unknown" />
+                    </aixm:Point>
+                   </gml:pointProperty>
+                   <gml:pointProperty xlink:type="simple">
+                    <aixm:Point gml:id="id175527">
+                     <gml:pos>54.88611 -5.78361</gml:pos>
+                     <aixm:horizontalAccuracy xsi:nil="true" nilReason="unknown" />
+                    </aixm:Point>
+                   </gml:pointProperty>
+                  </gml:GeodesicString>
+                 </gml:segments>
+                </gml:Curve>
+               </gml:curveMember>
+              </gml:Ring>
+             </gml:exterior>
+            </gml:PolygonPatch>
+           </gml:patches>
+           <aixm:horizontalAccuracy xsi:nil="true" nilReason="unknown" />
+          </aixm:Surface>
+         </aixm:horizontalProjection>
+         <aixm:centreline xsi:nil="true" nilReason="unknown" />
+        </aixm:AirspaceVolume>
+       </aixm:theAirspaceVolume>
+      </aixm:AirspaceGeometryComponent>
+     </aixm:geometryComponent>
+    </aixm:AirspaceTimeSlice>
+   </aixm:timeSlice>
+  </aixm:Airspace>
+ </message:hasMember>
+ <message:hasMember>
+  <aixm:Airspace gml:id="id198235">
+   <gml:identifier codeSpace="urn:uuid:">725ee500-b2f7-41bf-82be-c48116194352</gml:identifier>
+   <gml:boundedBy xsi:nil="true" nilReason="unknown" />
+   <aixm:timeSlice>
+    <aixm:AirspaceTimeSlice gml:id="id173255">
+     <gml:validTime xlink:type="simple">
+      <gml:TimePeriod gml:id="id177524">
+       <gml:beginPosition>2023-06-15T00:00:00Z</gml:beginPosition>
+       <gml:endPosition indeterminatePosition="unknown" />
+      </gml:TimePeriod>
+     </gml:validTime>
+     <aixm:interpretation>BASELINE</aixm:interpretation>
+     <aixm:sequenceNumber>2</aixm:sequenceNumber>
+     <aixm:correctionNumber>0</aixm:correctionNumber>
+     <aixm:featureLifetime xlink:type="simple">
+      <gml:TimePeriod gml:id="id194838">
+       <gml:beginPosition>2018-05-24T00:00:00Z</gml:beginPosition>
+       <gml:endPosition indeterminatePosition="unknown" />
+      </gml:TimePeriod>
+     </aixm:featureLifetime>
+     <aixm:type>CTA</aixm:type>
+     <aixm:designator>EGGD002</aixm:designator>
+     <aixm:localType xsi:nil="true" nilReason="unknown" />
+     <aixm:name>BRISTOL CTA 1</aixm:name>
+     <aixm:designatorICAO>NO</aixm:designatorICAO>
+     <aixm:controlType xsi:nil="true" nilReason="unknown" />
+     <aixm:upperLowerSeparation xsi:nil="true" nilReason="unknown" />
+     <aixm:class>
+      <aixm:AirspaceLayerClass gml:id="id174290">
+       <aixm:classification>D</aixm:classification>
+      </aixm:AirspaceLayerClass>
+     </aixm:class>
+     <aixm:protectedRoute xsi:nil="true" nilReason="unknown" />
+     <aixm:geometryComponent>
+      <aixm:AirspaceGeometryComponent gml:id="id174674">
+       <aixm:operation>BASE</aixm:operation>
+       <aixm:operationSequence>1</aixm:operationSequence>
+       <aixm:theAirspaceVolume>
+        <aixm:AirspaceVolume gml:id="id174675">
+         <aixm:upperLimit uom="FL">105</aixm:upperLimit>
+         <aixm:upperLimitReference>STD</aixm:upperLimitReference>
+         <aixm:lowerLimit uom="FT">1500</aixm:lowerLimit>
+         <aixm:lowerLimitReference>MSL</aixm:lowerLimitReference>
+         <aixm:horizontalProjection>
+          <aixm:Surface srsName="urn:ogc:def:crs:EPSG::4326" gml:id="id174676">
+           <gml:patches>
+            <gml:PolygonPatch interpolation="planar">
+             <gml:exterior>
+              <gml:Ring>
+               <gml:curveMember xlink:type="simple">
+                <gml:Curve gml:id="id174677">
+                 <gml:segments>
+                  <gml:ArcByCenterPoint interpolation="circularArcCenterPointWithRadius" numArc="1">
+                   <gml:pointProperty xlink:type="simple">
+                    <aixm:Point gml:id="id174678">
+                     <gml:pos>51.3826694 -2.7190917</gml:pos>
+                     <aixm:horizontalAccuracy xsi:nil="true" nilReason="unknown" />
+                    </aixm:Point>
+                   </gml:pointProperty>
+                   <gml:radius uom="[nmi_i]">9</gml:radius>
+                   <gml:startAngle uom="deg">52.69151457328087673204208840616047382354736328125</gml:startAngle>
+                   <gml:endAngle uom="deg">120.1902157613290427207175525836646556854248046875</gml:endAngle>
+                  </gml:ArcByCenterPoint>
+                  <gml:GeodesicString interpolation="geodesic">
+                   <gml:pointProperty xlink:type="simple">
+                    <aixm:Point gml:id="id174679">
+                     <gml:pos>51.3071472 -2.5124861</gml:pos>
+                     <aixm:horizontalAccuracy xsi:nil="true" nilReason="unknown" />
+                    </aixm:Point>
+                   </gml:pointProperty>
+                   <gml:pointProperty xlink:type="simple">
+                    <aixm:Point gml:id="id174680">
+                     <gml:pos>51.2995972 -2.7108500</gml:pos>
+                     <aixm:horizontalAccuracy xsi:nil="true" nilReason="unknown" />
+                    </aixm:Point>
+                   </gml:pointProperty>
+                  </gml:GeodesicString>
+                  <gml:ArcByCenterPoint interpolation="circularArcCenterPointWithRadius" numArc="1">
+                   <gml:pointProperty xlink:type="simple">
+                    <aixm:Point gml:id="id174681">
+                     <gml:pos>51.3826694 -2.7190917</gml:pos>
+                     <aixm:horizontalAccuracy xsi:nil="true" nilReason="unknown" />
+                    </aixm:Point>
+                   </gml:pointProperty>
+                   <gml:radius uom="[nmi_i]">5</gml:radius>
+                   <gml:startAngle uom="deg">176.441093930740834139214712195098400115966796875</gml:startAngle>
+                   <gml:endAngle uom="deg">-3.55923304058950407124939374625682830810546875</gml:endAngle>
+                  </gml:ArcByCenterPoint>
+                  <gml:GeodesicString interpolation="geodesic">
+                   <gml:pointProperty xlink:type="simple">
+                    <aixm:Point gml:id="id174682">
+                     <gml:pos>51.4657389 -2.7273639</gml:pos>
+                     <aixm:horizontalAccuracy xsi:nil="true" nilReason="unknown" />
+                    </aixm:Point>
+                   </gml:pointProperty>
+                   <gml:pointProperty xlink:type="simple">
+                    <aixm:Point gml:id="id174683">
+                     <gml:pos>51.4733194 -2.5282833</gml:pos>
+                     <aixm:horizontalAccuracy xsi:nil="true" nilReason="unknown" />
+                    </aixm:Point>
+                   </gml:pointProperty>
+                  </gml:GeodesicString>
+                 </gml:segments>
+                </gml:Curve>
+               </gml:curveMember>
+              </gml:Ring>
+             </gml:exterior>
+            </gml:PolygonPatch>
+           </gml:patches>
+           <aixm:horizontalAccuracy xsi:nil="true" nilReason="unknown" />
+          </aixm:Surface>
+         </aixm:horizontalProjection>
+         <aixm:centreline xsi:nil="true" nilReason="unknown" />
+        </aixm:AirspaceVolume>
+       </aixm:theAirspaceVolume>
+      </aixm:AirspaceGeometryComponent>
+     </aixm:geometryComponent>
+    </aixm:AirspaceTimeSlice>
+   </aixm:timeSlice>
+  </aixm:Airspace>
+ </message:hasMember>
+ <message:hasMember>
+  <aixm:Airspace gml:id="id198256">
+   <gml:identifier codeSpace="urn:uuid:">aeee3934-4a93-481b-b00c-543c3bd011b4</gml:identifier>
+   <gml:boundedBy xsi:nil="true" nilReason="unknown" />
+   <aixm:timeSlice>
+    <aixm:AirspaceTimeSlice gml:id="id173325">
+     <gml:validTime xlink:type="simple">
+      <gml:TimePeriod gml:id="id177561">
+       <gml:beginPosition>2023-06-15T00:00:00Z</gml:beginPosition>
+       <gml:endPosition indeterminatePosition="unknown" />
+      </gml:TimePeriod>
+     </gml:validTime>
+     <aixm:interpretation>BASELINE</aixm:interpretation>
+     <aixm:sequenceNumber>3</aixm:sequenceNumber>
+     <aixm:correctionNumber>0</aixm:correctionNumber>
+     <aixm:featureLifetime xlink:type="simple">
+      <gml:TimePeriod gml:id="id194875">
+       <gml:beginPosition>2018-05-24T00:00:00Z</gml:beginPosition>
+       <gml:endPosition indeterminatePosition="unknown" />
+      </gml:TimePeriod>
+     </aixm:featureLifetime>
+     <aixm:type>CTA</aixm:type>
+     <aixm:designator>EGLC002</aixm:designator>
+     <aixm:localType xsi:nil="true" nilReason="unknown" />
+     <aixm:name>LONDON/CITY CTA</aixm:name>
+     <aixm:designatorICAO>NO</aixm:designatorICAO>
+     <aixm:controlType xsi:nil="true" nilReason="unknown" />
+     <aixm:upperLowerSeparation xsi:nil="true" nilReason="unknown" />
+     <aixm:class>
+      <aixm:AirspaceLayerClass gml:id="id174302">
+       <aixm:classification>D</aixm:classification>
+      </aixm:AirspaceLayerClass>
+     </aixm:class>
+     <aixm:protectedRoute xsi:nil="true" nilReason="unknown" />
+     <aixm:geometryComponent>
+      <aixm:AirspaceGeometryComponent gml:id="id174796">
+       <aixm:operation>BASE</aixm:operation>
+       <aixm:operationSequence>1</aixm:operationSequence>
+       <aixm:theAirspaceVolume>
+        <aixm:AirspaceVolume gml:id="id174797">
+         <aixm:upperLimit uom="FT">2500</aixm:upperLimit>
+         <aixm:upperLimitReference>MSL</aixm:upperLimitReference>
+         <aixm:lowerLimit uom="FT">1500</aixm:lowerLimit>
+         <aixm:lowerLimitReference>MSL</aixm:lowerLimitReference>
+         <aixm:horizontalProjection>
+          <aixm:Surface srsName="urn:ogc:def:crs:EPSG::4326" gml:id="id174798">
+           <gml:patches>
+            <gml:PolygonPatch interpolation="planar">
+             <gml:exterior>
+              <gml:Ring>
+               <gml:curveMember xlink:type="simple">
+                <gml:Curve gml:id="id174799">
+                 <gml:segments>
+                  <gml:GeodesicString interpolation="geodesic">
+                   <gml:pointProperty xlink:type="simple">
+                    <aixm:Point gml:id="id174800">
+                     <gml:pos>51.5964889 -0.2057278</gml:pos>
+                     <aixm:horizontalAccuracy xsi:nil="true" nilReason="unknown" />
+                    </aixm:Point>
+                   </gml:pointProperty>
+                   <gml:pointProperty xlink:type="simple">
+                    <aixm:Point gml:id="id174801">
+                     <gml:pos>51.5848083 0.1727528</gml:pos>
+                     <aixm:horizontalAccuracy xsi:nil="true" nilReason="unknown" />
+                    </aixm:Point>
+                   </gml:pointProperty>
+                  </gml:GeodesicString>
+                  <gml:ArcByCenterPoint interpolation="circularArcCenterPointWithRadius" numArc="1">
+                   <gml:pointProperty xlink:type="simple">
+                    <aixm:Point gml:id="id174802">
+                     <gml:pos>51.5052306 0.0551778</gml:pos>
+                     <aixm:horizontalAccuracy xsi:nil="true" nilReason="unknown" />
+                    </aixm:Point>
+                   </gml:pointProperty>
+                   <gml:radius uom="[nmi_i]">6.5</gml:radius>
+                   <gml:startAngle uom="deg">42.60656273988657716245143092237412929534912109375</gml:startAngle>
+                   <gml:endAngle uom="deg">143.178243711381270486526773311197757720947265625</gml:endAngle>
+                  </gml:ArcByCenterPoint>
+                  <gml:GeodesicString interpolation="geodesic">
+                   <gml:pointProperty xlink:type="simple">
+                    <aixm:Point gml:id="id174803">
+                     <gml:pos>51.4185694 0.1588917</gml:pos>
+                     <aixm:horizontalAccuracy xsi:nil="true" nilReason="unknown" />
+                    </aixm:Point>
+                   </gml:pointProperty>
+                   <gml:pointProperty xlink:type="simple">
+                    <aixm:Point gml:id="id174804">
+                     <gml:pos>51.4279278 -0.1410944</gml:pos>
+                     <aixm:horizontalAccuracy xsi:nil="true" nilReason="unknown" />
+                    </aixm:Point>
+                   </gml:pointProperty>
+                  </gml:GeodesicString>
+                  <gml:ArcByCenterPoint interpolation="circularArcCenterPointWithRadius" numArc="1">
+                   <gml:pointProperty xlink:type="simple">
+                    <aixm:Point gml:id="id174805">
+                     <gml:pos>51.47000 -0.45361</gml:pos>
+                     <aixm:horizontalAccuracy xsi:nil="true" nilReason="unknown" />
+                    </aixm:Point>
+                   </gml:pointProperty>
+                   <gml:radius uom="[nmi_i]">12</gml:radius>
+                   <gml:startAngle uom="deg">102.0364256990705627003990230150520801544189453125</gml:startAngle>
+                   <gml:endAngle uom="deg">97.2222573777416556595198926515877246856689453125</gml:endAngle>
+                  </gml:ArcByCenterPoint>
+                  <gml:GeodesicString interpolation="geodesic">
+                   <gml:pointProperty xlink:type="simple">
+                    <aixm:Point gml:id="id174806">
+                     <gml:pos>51.4444583 -0.1364917</gml:pos>
+                     <aixm:horizontalAccuracy xsi:nil="true" nilReason="unknown" />
+                    </aixm:Point>
+                   </gml:pointProperty>
+                   <gml:pointProperty xlink:type="simple">
+                    <aixm:Point gml:id="id174807">
+                     <gml:pos>51.4361861 0.1295944</gml:pos>
+                     <aixm:horizontalAccuracy xsi:nil="true" nilReason="unknown" />
+                    </aixm:Point>
+                   </gml:pointProperty>
+                  </gml:GeodesicString>
+                  <gml:ArcByCenterPoint interpolation="circularArcCenterPointWithRadius" numArc="1">
+                   <gml:pointProperty xlink:type="simple">
+                    <aixm:Point gml:id="id174808">
+                     <gml:pos>51.5052306 0.0551778</gml:pos>
+                     <aixm:horizontalAccuracy xsi:nil="true" nilReason="unknown" />
+                    </aixm:Point>
+                   </gml:pointProperty>
+                   <gml:radius uom="[nmi_i]">5</gml:radius>
+                   <gml:startAngle uom="deg">146.02488291192139513441361486911773681640625</gml:startAngle>
+                   <gml:endAngle uom="deg">39.76280206734480771046946756541728973388671875</gml:endAngle>
+                  </gml:ArcByCenterPoint>
+                  <gml:GeodesicString interpolation="geodesic">
+                   <gml:pointProperty xlink:type="simple">
+                    <aixm:Point gml:id="id174809">
+                     <gml:pos>51.5691778 0.1406000</gml:pos>
+                     <aixm:horizontalAccuracy xsi:nil="true" nilReason="unknown" />
+                    </aixm:Point>
+                   </gml:pointProperty>
+                   <gml:pointProperty xlink:type="simple">
+                    <aixm:Point gml:id="id174810">
+                     <gml:pos>51.5792333 -0.1855139</gml:pos>
+                     <aixm:horizontalAccuracy xsi:nil="true" nilReason="unknown" />
+                    </aixm:Point>
+                   </gml:pointProperty>
+                  </gml:GeodesicString>
+                  <gml:ArcByCenterPoint interpolation="circularArcCenterPointWithRadius" numArc="1">
+                   <gml:pointProperty xlink:type="simple">
+                    <aixm:Point gml:id="id174811">
+                     <gml:pos>51.47000 -0.45361</gml:pos>
+                     <aixm:horizontalAccuracy xsi:nil="true" nilReason="unknown" />
+                    </aixm:Point>
+                   </gml:pointProperty>
+                   <gml:radius uom="[nmi_i]">12</gml:radius>
+                   <gml:startAngle uom="deg">56.74433543759504772197033162228763103485107421875</gml:startAngle>
+                   <gml:endAngle uom="deg">50.6141485586316406397600076161324977874755859375</gml:endAngle>
+                  </gml:ArcByCenterPoint>
+                 </gml:segments>
+                </gml:Curve>
+               </gml:curveMember>
+              </gml:Ring>
+             </gml:exterior>
+            </gml:PolygonPatch>
+           </gml:patches>
+           <aixm:horizontalAccuracy xsi:nil="true" nilReason="unknown" />
+          </aixm:Surface>
+         </aixm:horizontalProjection>
+         <aixm:centreline xsi:nil="true" nilReason="unknown" />
+        </aixm:AirspaceVolume>
+       </aixm:theAirspaceVolume>
+      </aixm:AirspaceGeometryComponent>
+     </aixm:geometryComponent>
+     <aixm:activation>
+      <aixm:AirspaceActivation gml:id="id174541">
+       <aixm:status>ACTIVE</aixm:status>
+      </aixm:AirspaceActivation>
+     </aixm:activation>
+    </aixm:AirspaceTimeSlice>
+   </aixm:timeSlice>
+  </aixm:Airspace>
+ </message:hasMember>
+ <message:hasMember>
+  <aixm:Airspace gml:id="id198771">
+   <gml:identifier codeSpace="urn:uuid:">7b31aefb-deaa-40a6-a838-203b00548212</gml:identifier>
+   <gml:boundedBy xsi:nil="true" nilReason="unknown" />
+   <aixm:timeSlice>
+    <aixm:AirspaceTimeSlice gml:id="id166018">
+     <gml:validTime xlink:type="simple">
+      <gml:TimePeriod gml:id="id168706">
+       <gml:beginPosition>2018-05-24T00:00:00Z</gml:beginPosition>
+       <gml:endPosition indeterminatePosition="unknown" />
+      </gml:TimePeriod>
+     </gml:validTime>
+     <aixm:interpretation>BASELINE</aixm:interpretation>
+     <aixm:sequenceNumber>1</aixm:sequenceNumber>
+     <aixm:correctionNumber>3</aixm:correctionNumber>
+     <aixm:featureLifetime xlink:type="simple">
+      <gml:TimePeriod gml:id="id195665">
+       <gml:beginPosition>2018-05-24T00:00:00Z</gml:beginPosition>
+       <gml:endPosition indeterminatePosition="unknown" />
+      </gml:TimePeriod>
+     </aixm:featureLifetime>
+     <aixm:type>CTR</aixm:type>
+     <aixm:designator>EGPH001</aixm:designator>
+     <aixm:localType xsi:nil="true" nilReason="unknown" />
+     <aixm:name>EDINBURGH CTR</aixm:name>
+     <aixm:designatorICAO>NO</aixm:designatorICAO>
+     <aixm:controlType xsi:nil="true" nilReason="unknown" />
+     <aixm:upperLowerSeparation xsi:nil="true" nilReason="unknown" />
+     <aixm:class>
+      <aixm:AirspaceLayerClass gml:id="id166281">
+       <aixm:classification>D</aixm:classification>
+      </aixm:AirspaceLayerClass>
+     </aixm:class>
+     <aixm:protectedRoute xsi:nil="true" nilReason="unknown" />
+     <aixm:geometryComponent>
+      <aixm:AirspaceGeometryComponent gml:id="id168104">
+       <aixm:operation>BASE</aixm:operation>
+       <aixm:operationSequence>1</aixm:operationSequence>
+       <aixm:theAirspaceVolume>
+        <aixm:AirspaceVolume gml:id="id168105">
+         <aixm:upperLimit uom="FT">6000</aixm:upperLimit>
+         <aixm:upperLimitReference>MSL</aixm:upperLimitReference>
+         <aixm:lowerLimit uom="FT">0</aixm:lowerLimit>
+         <aixm:lowerLimitReference>SFC</aixm:lowerLimitReference>
+         <aixm:horizontalProjection>
+          <aixm:Surface srsName="urn:ogc:def:crs:EPSG::4326" gml:id="id168106">
+           <gml:patches>
+            <gml:PolygonPatch interpolation="planar">
+             <gml:exterior>
+              <gml:Ring>
+               <gml:curveMember xlink:type="simple">
+                <gml:Curve gml:id="id168107">
+                 <gml:segments>
+                  <gml:CircleByCenterPoint interpolation="circularArcCenterPointWithRadius" numArc="1">
+                   <gml:pointProperty xlink:type="simple">
+                    <aixm:Point gml:id="id168108">
+                     <gml:pos>55.95000 -3.37250</gml:pos>
+                     <aixm:horizontalAccuracy xsi:nil="true" nilReason="unknown" />
+                    </aixm:Point>
+                   </gml:pointProperty>
+                   <gml:radius uom="[nmi_i]">10</gml:radius>
+                  </gml:CircleByCenterPoint>
+                 </gml:segments>
+                </gml:Curve>
+               </gml:curveMember>
+              </gml:Ring>
+             </gml:exterior>
+            </gml:PolygonPatch>
+           </gml:patches>
+           <aixm:horizontalAccuracy xsi:nil="true" nilReason="unknown" />
+          </aixm:Surface>
+         </aixm:horizontalProjection>
+         <aixm:centreline xsi:nil="true" nilReason="unknown" />
+        </aixm:AirspaceVolume>
+       </aixm:theAirspaceVolume>
+      </aixm:AirspaceGeometryComponent>
+     </aixm:geometryComponent>
+    </aixm:AirspaceTimeSlice>
+   </aixm:timeSlice>
+  </aixm:Airspace>
+ </message:hasMember>
+ <message:hasMember>
+  <aixm:Airspace gml:id="id199040">
+   <gml:identifier codeSpace="urn:uuid:">9805ec25-de48-4928-837c-96d177ac9b9b</gml:identifier>
+   <gml:boundedBy xsi:nil="true" nilReason="unknown" />
+   <aixm:timeSlice>
+    <aixm:AirspaceTimeSlice gml:id="id169110">
+     <gml:validTime xlink:type="simple">
+      <gml:TimePeriod gml:id="id169269">
+       <gml:beginPosition>2023-05-18T00:00:00Z</gml:beginPosition>
+       <gml:endPosition indeterminatePosition="unknown" />
+      </gml:TimePeriod>
+     </gml:validTime>
+     <aixm:interpretation>BASELINE</aixm:interpretation>
+     <aixm:sequenceNumber>2</aixm:sequenceNumber>
+     <aixm:correctionNumber>0</aixm:correctionNumber>
+     <aixm:featureLifetime xlink:type="simple">
+      <gml:TimePeriod gml:id="id194778">
+       <gml:beginPosition>2018-05-24T00:00:00Z</gml:beginPosition>
+       <gml:endPosition indeterminatePosition="unknown" />
+      </gml:TimePeriod>
+     </aixm:featureLifetime>
+     <aixm:type>CTR</aixm:type>
+     <aixm:designator>EGLC001</aixm:designator>
+     <aixm:localType xsi:nil="true" nilReason="unknown" />
+     <aixm:name>LONDON/CITY CTR</aixm:name>
+     <aixm:designatorICAO>NO</aixm:designatorICAO>
+     <aixm:controlType xsi:nil="true" nilReason="unknown" />
+     <aixm:upperLowerSeparation xsi:nil="true" nilReason="unknown" />
+     <aixm:class>
+      <aixm:AirspaceLayerClass gml:id="id169146">
+       <aixm:classification>D</aixm:classification>
+      </aixm:AirspaceLayerClass>
+     </aixm:class>
+     <aixm:protectedRoute xsi:nil="true" nilReason="unknown" />
+     <aixm:geometryComponent>
+      <aixm:AirspaceGeometryComponent gml:id="id169195">
+       <aixm:operation>BASE</aixm:operation>
+       <aixm:operationSequence>1</aixm:operationSequence>
+       <aixm:theAirspaceVolume>
+        <aixm:AirspaceVolume gml:id="id169196">
+         <aixm:upperLimit uom="FT">2500</aixm:upperLimit>
+         <aixm:upperLimitReference>MSL</aixm:upperLimitReference>
+         <aixm:lowerLimit uom="FT">0</aixm:lowerLimit>
+         <aixm:lowerLimitReference>SFC</aixm:lowerLimitReference>
+         <aixm:horizontalProjection>
+          <aixm:Surface srsName="urn:ogc:def:crs:EPSG::4326" gml:id="id169197">
+           <gml:patches>
+            <gml:PolygonPatch interpolation="planar">
+             <gml:exterior>
+              <gml:Ring>
+               <gml:curveMember xlink:type="simple">
+                <gml:Curve gml:id="id169198">
+                 <gml:segments>
+                  <gml:GeodesicString interpolation="geodesic">
+                   <gml:pointProperty xlink:type="simple">
+                    <aixm:Point gml:id="id169199">
+                     <gml:pos>51.5792333 -0.1855139</gml:pos>
+                     <aixm:horizontalAccuracy xsi:nil="true" nilReason="unknown" />
+                    </aixm:Point>
+                   </gml:pointProperty>
+                   <gml:pointProperty xlink:type="simple">
+                    <aixm:Point gml:id="id169200">
+                     <gml:pos>51.5691778 0.1406000</gml:pos>
+                     <aixm:horizontalAccuracy xsi:nil="true" nilReason="unknown" />
+                    </aixm:Point>
+                   </gml:pointProperty>
+                  </gml:GeodesicString>
+                  <gml:ArcByCenterPoint interpolation="circularArcCenterPointWithRadius" numArc="1">
+                   <gml:pointProperty xlink:type="simple">
+                    <aixm:Point gml:id="id169201">
+                     <gml:pos>51.5052306 0.0551778</gml:pos>
+                     <aixm:horizontalAccuracy xsi:nil="true" nilReason="unknown" />
+                    </aixm:Point>
+                   </gml:pointProperty>
+                   <gml:radius uom="[nmi_i]">5</gml:radius>
+                   <gml:startAngle uom="deg">39.76280206734480771046946756541728973388671875</gml:startAngle>
+                   <gml:endAngle uom="deg">146.02488291192139513441361486911773681640625</gml:endAngle>
+                  </gml:ArcByCenterPoint>
+                  <gml:GeodesicString interpolation="geodesic">
+                   <gml:pointProperty xlink:type="simple">
+                    <aixm:Point gml:id="id169202">
+                     <gml:pos>51.4361861 0.1295944</gml:pos>
+                     <aixm:horizontalAccuracy xsi:nil="true" nilReason="unknown" />
+                    </aixm:Point>
+                   </gml:pointProperty>
+                   <gml:pointProperty xlink:type="simple">
+                    <aixm:Point gml:id="id169203">
+                     <gml:pos>51.4444583 -0.1364917</gml:pos>
+                     <aixm:horizontalAccuracy xsi:nil="true" nilReason="unknown" />
+                    </aixm:Point>
+                   </gml:pointProperty>
+                  </gml:GeodesicString>
+                  <gml:ArcByCenterPoint interpolation="circularArcCenterPointWithRadius" numArc="1">
+                   <gml:pointProperty xlink:type="simple">
+                    <aixm:Point gml:id="id169204">
+                     <gml:pos>51.47000 -0.45361</gml:pos>
+                     <aixm:horizontalAccuracy xsi:nil="true" nilReason="unknown" />
+                    </aixm:Point>
+                   </gml:pointProperty>
+                   <gml:radius uom="[nmi_i]">12</gml:radius>
+                   <gml:startAngle uom="deg">97.2222573777416556595198926515877246856689453125</gml:startAngle>
+                   <gml:endAngle uom="deg">56.74433543759504772197033162228763103485107421875</gml:endAngle>
+                  </gml:ArcByCenterPoint>
+                 </gml:segments>
+                </gml:Curve>
+               </gml:curveMember>
+              </gml:Ring>
+             </gml:exterior>
+            </gml:PolygonPatch>
+           </gml:patches>
+           <aixm:horizontalAccuracy xsi:nil="true" nilReason="unknown" />
+          </aixm:Surface>
+         </aixm:horizontalProjection>
+         <aixm:centreline xsi:nil="true" nilReason="unknown" />
+        </aixm:AirspaceVolume>
+       </aixm:theAirspaceVolume>
+      </aixm:AirspaceGeometryComponent>
+     </aixm:geometryComponent>
+     <aixm:activation>
+      <aixm:AirspaceActivation gml:id="id169152">
+       <aixm:status>ACTIVE</aixm:status>
+      </aixm:AirspaceActivation>
+     </aixm:activation>
+    </aixm:AirspaceTimeSlice>
+   </aixm:timeSlice>
+  </aixm:Airspace>
+ </message:hasMember>
+</message:AIXMBasicMessage>
