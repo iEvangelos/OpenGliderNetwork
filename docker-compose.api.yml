@@ -59,7 +59,7 @@ services:
       # Only this port needs publishing. The API is reached through nginx's
       # internal proxy over the Docker network, so it and Postgres stay on
       # loopback whatever this is set to.
-      - "${OGN_WEB_BIND:-127.0.0.1}:${OGN_WEB_PORT:-8080}:8080"
+      - "${OGN_WEB_BIND:-127.0.0.1}:${OGN_WEB_PORT:-7000}:8080"
     depends_on:
       api: { condition: service_healthy }
     restart: unless-stopped

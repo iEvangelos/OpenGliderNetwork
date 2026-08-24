@@ -175,7 +175,7 @@ Brought up with the API by the same command:
 docker compose -f docker-compose.api.yml -p ogn-app up -d --build
 ```
 
-Then open **http://127.0.0.1:8080**.
+Then open **http://127.0.0.1:7000**.
 
 nginx serves the page and reverse-proxies the API beneath the same origin, so
 there is no CORS to negotiate and no API hostname compiled into the frontend —
@@ -288,7 +288,7 @@ blank canvas that looks like missing data.
 | `OGN_API_DB_USER` | `ogn_readonly` | Role the API connects as. |
 | `OGN_API_DB_PASSWORD` | — | Required by the API, no default and no fallback. |
 | `OGN_API_PORT` | `8000` | Host port for the API, bound to loopback. |
-| `OGN_WEB_PORT` | `8080` | Host port for the map. |
+| `OGN_WEB_PORT` | `7000` | Host port for the map. |
 | `OGN_WEB_BIND` | `127.0.0.1` | Interface the map is published on. Set to the server's wireless address to expose it on that network. |
 | `OGN_LIVE_WINDOW_SECONDS` | `120` | How recently an aircraft must have been heard to count as live. |
 | `OGN_FLIGHT_GAP_MINUTES` | `10` | Silence after which a track is treated as a new flight. |
