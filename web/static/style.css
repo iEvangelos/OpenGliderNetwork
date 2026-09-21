@@ -241,6 +241,12 @@ body.playback .maplibregl-ctrl-bottom-right { bottom: 56px; }
 .filter-btn.filtered .badge { display: inline-block; }
 .filter-btn.filtered { border-color: var(--accent); }
 
+/* A near-miss overrides the ordinary "filtered" amber - it is not a filter
+   state, and has to read as urgent rather than as a quiet reminder that a
+   pair is set. */
+.filter-btn.alert { border-color: #ff3b30; }
+.filter-btn.alert .badge { background: #ff3b30; color: #2b0410; }
+
 .filter-panel {
   position: absolute; top: calc(100% + 6px); left: 0;
   min-width: 210px; max-height: 60vh; overflow-y: auto;
@@ -262,6 +268,45 @@ body.playback .maplibregl-ctrl-bottom-right { bottom: 56px; }
   font-size: 11px; font-variant-numeric: tabular-nums;
 }
 .filter-options label.empty { color: var(--muted); }
+
+.monitor-slot { display: flex; align-items: center; gap: 6px; padding: 3px 2px; }
+.monitor-slot-tag {
+  width: 18px; height: 18px; flex: none;
+  display: flex; align-items: center; justify-content: center;
+  border-radius: 50%; background: #21262d; color: var(--muted);
+  font-size: 11px; font-weight: 700;
+}
+.monitor-slot-value {
+  flex: 1; min-width: 0;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: 12px;
+}
+.monitor-pick { padding: 3px 9px; font-size: 11px; }
+.monitor-pick.active { background: var(--accent); color: #05231b; border-color: var(--accent); }
+.monitor-clear { padding: 2px 8px; font-size: 13px; line-height: 1; }
+.monitor-clear:disabled { opacity: .3; cursor: default; }
+.monitor-hint { font-size: 11px; margin: 4px 2px 8px; }
+
+/* A HUD readout anchored to the map itself, not the Monitor dropdown - see
+   the comment on #monitor-overlay in index.html. Raised clear of the
+   transport bar in playback mode, the same way the MapLibre controls are
+   (body.playback .maplibregl-ctrl-bottom-right, above). */
+.monitor-overlay {
+  position: absolute;
+  left: 12px; bottom: 12px;
+  padding: 8px 9px;
+  background: var(--panel); backdrop-filter: blur(8px);
+  border: 1px solid var(--border); border-radius: 6px;
+  z-index: 10;
+}
+body.playback .monitor-overlay { bottom: 66px; }
+.monitor-overlay.alert { border-color: #ff3b30; background: rgba(255, 59, 48, .12); }
+.monitor-current {
+  display: flex; justify-content: space-between; gap: 10px;
+  font-size: 15px; font-weight: 700; font-variant-numeric: tabular-nums;
+}
+.monitor-overlay.alert .monitor-current { color: #ff3b30; }
+.monitor-min { margin-top: 4px; font-size: 11px; font-variant-numeric: tabular-nums; }
 
 .level-controls { display: flex; flex-direction: column; gap: 6px; }
 .level-controls label { justify-content: space-between; }

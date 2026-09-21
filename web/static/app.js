@@ -232,6 +232,18 @@ const TRACK_POINT_LIMIT = 10000;
 // breaks in the same places playback does.
 const TRACK_GAP_MS = 10 * 60 * 1000;
 
+// Two-target proximity watch (see updateMonitor()) - either target can be an
+// OGN aircraft or an ARTAS return, in any combination. Both conditions have
+// to hold at once - close in altitude but miles apart, or close in range but
+// thousands of feet apart, is not a near-miss.
+const MONITOR_VERTICAL_THRESHOLD_FT = 1000;
+const MONITOR_HORIZONTAL_THRESHOLD_NM = 3;
+// A fixed alert red, independent of theme - unlike the selection colour
+// (theme.selected), a near-miss is not a UI-selection state and has to read
+// as "red" under both the dark and radar palettes.
+const MONITOR_ALERT_COLOR = "#ff3b30";
+const EARTH_RADIUS_NM = 3440.065;
+
 // The "-flat" variants are single paths filled with currentColor and carrying a
 // dark stroke behind the fill (paint-order="stroke"), which is what keeps them
 // readable over both water and terrain. The non-flat variants bake in an amber
@@ -252,11 +264,12 @@ const ICON_SOURCES = {
 // drop plane - draws no traffic here at all. They are left in the repo for
 // whenever something can actually choose them.
 
-// Each icon is registered twice, once per state, because tinting at draw time
-// would need SDF images and SDF discards the outline that makes them legible.
-// Colours come from whichever theme is active, so this is a function of the
-// theme rather than a fixed pair.
-const iconTints = (theme) => [["", theme.aircraft], ["-selected", theme.selected]];
+// Each icon is registered in three tints, because tinting at draw time would
+// need SDF images and SDF discards the outline that makes them legible.
+// Colours come from whichever theme is active (bar "-alert", which is always
+// the same red - see MONITOR_ALERT_COLOR), so this is a function of the theme
+// rather than a fixed set.
+const iconTints = (theme) => [["", theme.aircraft], ["-selected", theme.selected], ["-alert", MONITOR_ALERT_COLOR]];
 
 // Rasterised well above display size: the glider's wingspan is thin and
 // scaling a small bitmap up makes it mush. 128px at pixelRatio 2 gives a
@@ -346,7 +359,11 @@ const state = {
   hiddenTypes: new Set(),
   hiddenSources: new Set(),
   hiddenAirspace: new Set(),
-  hiddenTrackTypes: new Set(),
+  // Deliberate exception to "empty means no restriction" above: primary-only
+  // (PSR) ARTAS returns carry no altitude or identity, so they read as noise
+  // next to the labelled secondary/combined returns - off until asked for,
+  // rather than on and needing to be found and turned off every session.
+  hiddenTrackTypes: new Set(["PSR"]),
   airspaceCounts: new Map(),
   // Vertical-level filter: null bounds are unbounded, so { min:null, max:null }
   // means "no band set" rather than "hide everything". invert swaps which side
@@ -357,6 +374,19 @@ const state = {
   basemapOpacity: initialBasemapOpacity(),
   availability: null,       // { earliestMs, latestMs } - bounds of captured history
   labelOffsets: new Map(),  // "layerId:id" -> [dx, dy] em offset, from right-drag (wireLabelDrag, LABEL_LAYERS)
+  // Two-target proximity watch - see updateMonitor(). `a`/`b` are each
+  // either null or { layerId, id } - same shape as state.selected, and
+  // deliberately so: a monitored target can be an OGN aircraft or an ARTAS
+  // return, in any combination, since a near-miss doesn't care which feed
+  // saw which side of it. `picking` is which slot the next pick (a map
+  // click or a search result, on either layer) fills. `min` persists until
+  // a slot changes, so it always answers "closest they ever got" for the
+  // current pair rather than just the current frame.
+  monitor: {
+    a: null, b: null, picking: null,
+    current: null,            // { horizontalNm, verticalFt, alert } for the last rendered frame, or null if either is off-screen
+    min: { horizontalNm: Infinity, verticalFt: Infinity },
+  },
 };
 
 const $ = (id) => document.getElementById(id);
@@ -461,6 +491,21 @@ async function initMap() {
       paint: { "line-color": THEMES.dark.selected, "line-width": 2.2, "line-opacity": 0.95 },
     });
 
+    // Connects the two targets state.monitor is watching (OGN, ARTAS, or one
+    // of each), only while they are actually alerting (see
+    // updateMonitorLine()) - drawn before both the "aircraft" and "artas"
+    // layers below, like "track" above, so either kind of icon stays on top
+    // of it. Always the fixed alert red regardless of theme; this is not a
+    // UI selection either.
+    map.addSource("monitor-line", emptySource());
+    map.addLayer({
+      id: "monitor-line",
+      type: "line",
+      source: "monitor-line",
+      layout: { "line-cap": "round" },
+      paint: { "line-color": MONITOR_ALERT_COLOR, "line-width": 2, "line-dasharray": [2, 1.4] },
+    });
+
     // A symbol layer rather than a plain circle layer so the ground-station
     // glyph itself - not just its colour - can differ by theme: a circle layer
     // can only ever draw a circle.
@@ -473,6 +518,11 @@ async function initMap() {
         "icon-image": ["case", ["get", "online"], "receiver-online", "receiver-offline"],
         "icon-allow-overlap": true,
         "icon-size": receiverIconSizeExpr(THEMES.dark),
+        // Off by default (matches the unchecked "Ground stations" toggle in
+        // the View menu) - most sessions are about the traffic, not the
+        // ground network, and a few hundred station glyphs compete with it
+        // for attention before anyone has asked to see them.
+        "visibility": "none",
       },
       paint: { "icon-opacity": 0.85 },
     });
@@ -557,6 +607,18 @@ async function initMap() {
       },
     });
 
+    // "trail-dots" was added (and so drawn) above "airspace-label" by the
+    // general "everything added later draws over airspace" rule set up in
+    // loadAirspace() - fine for the fill/line, but a dense cluster of OGN
+    // breadcrumbs then garbles the label text under it. Re-stack the label
+    // directly under "aircraft" (i.e. above "trail-dots", which sits below
+    // it already) rather than all the way to the top: artas-trail-dots/
+    // "artas" are added after "aircraft" and are meant to sit above it, so
+    // moving the label above everything currently on the map would also put
+    // it above the aircraft icons/text themselves, which is worse than the
+    // bug it was fixing.
+    map.moveLayer("airspace-label", "aircraft");
+
     // Same breadcrumb language as "trail-dots", for the ARTAS overlay - kept
     // as its own layer/source rather than merged into "trail-dots" because
     // both are repopulated wholesale every frame (setData replaces the whole
@@ -607,6 +669,28 @@ async function initMap() {
       },
     });
 
+    // The monitor line's live H/V readout, at its midpoint - added after both
+    // return layers so it is never buried under an icon sitting on top of it.
+    map.addSource("monitor-line-label", emptySource());
+    map.addLayer({
+      id: "monitor-line-label",
+      type: "symbol",
+      source: "monitor-line-label",
+      layout: {
+        "text-field": ["get", "label"],
+        "text-font": THEMES.dark.fontStack,
+        "text-size": AIRCRAFT_TEXT_SIZE,
+        "text-justify": "center",
+        "text-line-height": 1.1,
+        "text-allow-overlap": true,
+      },
+      paint: {
+        "text-color": MONITOR_ALERT_COLOR,
+        "text-halo-color": THEMES.dark.bg,
+        "text-halo-width": 1,
+      },
+    });
+
     // One outline layer per label-bearing source, drawn under it. It has to
     // be a separate symbol layer rather than a paint property, because
     // MapLibre's icon-text-fit only fits an icon to its *own* layer's text -
@@ -617,8 +701,16 @@ async function initMap() {
       addSelectBoxLayer(layerId, THEMES.dark);
     }
 
-    map.on("click", "aircraft", (e) => select("aircraft", e.features[0].properties.address));
-    map.on("click", "artas", (e) => select("artas", e.features[0].properties.trackId));
+    map.on("click", "aircraft", (e) => {
+      const address = e.features[0].properties.address;
+      if (state.monitor.picking) return assignMonitorSlot(state.monitor.picking, "aircraft", address);
+      select("aircraft", address);
+    });
+    map.on("click", "artas", (e) => {
+      const trackId = e.features[0].properties.trackId;
+      if (state.monitor.picking) return assignMonitorSlot(state.monitor.picking, "artas", trackId);
+      select("artas", trackId);
+    });
     map.on("click", "receivers", (e) => {
       const p = e.features[0].properties;
       new maplibregl.Popup({ closeButton: false })
@@ -831,6 +923,11 @@ const airspaceColour = (theme) => theme.airspaceUniform
  *    trailDots  - that layer's breadcrumb layer, recoloured with selection
  *    search     - fields matched by the search box, plus how to title a hit
  *    details    - which panel renderer describes it
+ *    altFt      - feet of altitude for an item, normalising each feed's own
+ *                 unit (metres for OGN, flight-level hundreds for ARTAS) -
+ *                 the monitor's vertical-separation check (updateMonitor())
+ *                 is one comparison across both feeds, not two
+ *    monitorLabel - how an item reads in the monitor panel's slot rows
  *
  *  "artas-select-box"/"aircraft-select-box" appear as entries too so their
  *  text-offset tracks a dragged label; they are not draggable themselves
@@ -854,6 +951,8 @@ const LABEL_LAYERS = {
     },
     details: (a) => showDetails(a),
     leaderProps: (a) => ({ type: a.type ?? 0, source: a.source ?? "Other" }),
+    altFt: (a) => (a.alt == null ? null : a.alt * M_TO_FT),
+    monitorLabel: (a) => callsignFor(a),
   },
   artas: {
     idProp: "trackId",
@@ -870,6 +969,11 @@ const LABEL_LAYERS = {
     },
     details: (a) => showArtasDetails(a),
     leaderProps: () => ({ source: "ARTAS" }),
+    // Flight levels are already hundreds of feet by definition, so this is a
+    // plain ×100, not a physical-unit conversion - same rule renderArtasFrame()
+    // uses for the "artas" layer's own altFt property.
+    altFt: (a) => ((a.calculated_height ?? a.mode_c) == null ? null : (a.calculated_height ?? a.mode_c) * 100),
+    monitorLabel: (a) => `ARTAS ${a.ac_id || a.flight_identifier || `TN${a.track_number}`}`,
   },
   "aircraft-select-box": {
     idProp: "address", draggable: false, items: () => state.rendered ?? [],
@@ -905,14 +1009,35 @@ const selectionFilter = (layerId) => [
   ["literal", selectedIdOn(layerId) ?? ""],
 ];
 
+// Either monitor slot can be on either feed (see assignMonitorSlot()), so
+// this pulls out just the ids that belong to `layerId`, the same way
+// selectedIdOn() picks state.selected apart by layer - a slot on the other
+// layer contributes nothing here rather than needing a separate expression
+// per feed. Only populated while the pair is actually in a near-miss - see
+// updateMonitor(). An empty literal list makes "in" false for every feature,
+// the same way selectionFilter's "" id doubles as "nothing selected".
+const monitorAlertIdsFor = (layerId) => {
+  if (!state.monitor.current?.alert) return [];
+  const { a, b } = state.monitor;
+  return [a, b].filter((slot) => slot?.layerId === layerId).map((slot) => slot.id);
+};
+const monitorAlertFilter = (layerId) => [
+  "in", ["get", LABEL_LAYERS[layerId].idProp], ["literal", monitorAlertIdsFor(layerId)],
+];
+
 /** Only the "recolour" styles swap in the `-selected` tint; under "box" the
  *  icon keeps its own colour and an outline round the data block carries the
- *  selection instead (see selectBoxVisibility). */
+ *  selection instead (see selectBoxVisibility). A near-miss overrides either
+ *  style - it is not a UI-selection state, so it recolours the icon red even
+ *  under "box" themes that otherwise never retint the return itself. */
 const iconImageExpr = (layerId, theme) => {
   const base = LABEL_LAYERS[layerId].iconImage;
-  return theme.selectionStyle === "recolour"
-    ? ["concat", base, ["case", selectionFilter(layerId), "-selected", ""]]
-    : base;
+  const selectedSuffix = theme.selectionStyle === "recolour" ? "-selected" : "";
+  return ["concat", base, ["case",
+    monitorAlertFilter(layerId), "-alert",
+    selectionFilter(layerId), selectedSuffix,
+    "",
+  ]];
 };
 
 // The radar theme's aircraft/receiver glyphs (drawHollowCircle, drawSquare)
@@ -934,22 +1059,35 @@ const SMALL_MARKER_SIZE_EXPR = ["interpolate", ["linear"], ["zoom"], 6, 0.12, 11
 // ARTAS returns are always drawn at the small-marker size: they are fixed ATC
 // symbols, so unlike the OGN silhouettes there is no larger artwork to scale
 // up to. The OGN layer follows its theme's own icon kind.
+//
+// A near-miss gets the same size bump as a selection - "emphasised", not
+// "selected": the two are independent (a monitored aircraft may or may not
+// also be the one currently selected for the details panel) but read the
+// same way on the map, so they share one enlarged size rather than a selected
+// aircraft shrinking back down the moment it also starts a near-miss.
+const emphasizedFilter = (layerId) => ["any", selectionFilter(layerId), monitorAlertFilter(layerId)];
 const iconSizeExpr = (layerId, theme) =>
   layerId !== "aircraft" || theme.aircraftIconKind === "hollow-circle"
     ? ["interpolate", ["linear"], ["zoom"],
-        6, ["case", selectionFilter(layerId), 0.16, 0.12],
-        11, ["case", selectionFilter(layerId), 0.33, 0.24]]
-    : ["case", selectionFilter(layerId), 0.68, 0.5];
+        6, ["case", emphasizedFilter(layerId), 0.16, 0.12],
+        11, ["case", emphasizedFilter(layerId), 0.33, 0.24]]
+    : ["case", emphasizedFilter(layerId), 0.68, 0.5];
 const receiverIconSizeExpr = (theme) =>
   theme.receiverIconKind === "square" ? SMALL_MARKER_SIZE_EXPR : 0.5;
 
 // Falls back to theme.aircraft where a theme has no separate text colour (the
 // dark theme never named one - a single colour drives both there).
+//
+// Deliberately does not recolour for a monitor alert the way iconImageExpr()
+// does - the icon (and the monitor line/its distance label) turning red is
+// the alert signal; the data block stays legible in its ordinary colour
+// rather than the whole label going red along with it.
 const textColorExpr = (layerId, theme) => {
   const base = theme.aircraftText ?? theme.aircraft;
-  return theme.selectionStyle === "recolour"
-    ? ["case", selectionFilter(layerId), theme.selected, base]
-    : base;
+  return ["case",
+    selectionFilter(layerId), theme.selectionStyle === "recolour" ? theme.selected : base,
+    base,
+  ];
 };
 const trailDotsColorExpr = (layerId, theme) =>
   theme.selectionStyle === "recolour"
@@ -1288,17 +1426,35 @@ async function apiWithProgress(path, onProgress) {
   return JSON.parse(new TextDecoder().decode(merged));
 }
 
+// Set once the very first /availability round-trip finishes (success or
+// failure) - see loadAvailability(). setPresetRange() anchors "to" to
+// whatever is already in the field (see its own docstring), so it can only
+// ever pick up the real latest-available time if nothing has been written
+// there yet; calling it before this fetch resolves would default "to" to the
+// wall clock instead, which then never gets corrected since it stops being
+// empty as soon as it's set once.
+let initialRangeSet = false;
+
 /** Bounds of captured history, used to keep the playback pickers from ever
  *  offering a date/time nothing was recorded for. Refreshed periodically since
- *  "latest" keeps moving as ingestion continues. */
+ *  "latest" keeps moving as ingestion continues - the initial-range side
+ *  effect below only ever fires once, so a later refresh can't reset a range
+ *  the user has since chosen for themselves. */
 async function loadAvailability() {
   let data;
   try {
     data = await api("/availability");
   } catch {
-    return; // Non-fatal: pickers just stay unconstrained if this fails.
+    // Non-fatal: pickers just stay unconstrained if this fails - but they
+    // still need a starting value, so fall back to the wall clock rather
+    // than leaving "from"/"to" blank forever.
+    if (!initialRangeSet) { initialRangeSet = true; setPresetRange(1); }
+    return;
   }
-  if (!data.earliest || !data.latest) return; // nothing captured yet
+  if (!data.earliest || !data.latest) {
+    if (!initialRangeSet) { initialRangeSet = true; setPresetRange(1); }
+    return; // nothing captured yet
+  }
   state.availability = {
     earliestMs: Date.parse(data.earliest),
     latestMs: Date.parse(data.latest),
@@ -1308,6 +1464,7 @@ async function loadAvailability() {
     days: new Set(data.days ?? []),
   };
   for (const picker of datePickers) picker.refreshAvailability();
+  if (!initialRangeSet) { initialRangeSet = true; setPresetRange(1); }
 }
 
 async function refreshReceivers() {
@@ -1352,9 +1509,7 @@ async function pollLive() {
     // finished summary).
     if (state.mode === "live") {
       setStatus(
-        health.ingest_stalled
-          ? `ingest stalled (${health.data_age_seconds}s)`
-          : `${live.count} aircraft`,
+        health.ingest_stalled ? `ingest stalled (${health.data_age_seconds}s)` : "",
         health.ingest_stalled ? "stalled" : ""
       );
       const aircraft = live.aircraft.map(toStateFromLive);
@@ -1569,9 +1724,10 @@ function parseTracks(data) {
 async function loadPlayback() {
   const from = $("from").value, to = $("to").value;
   if (!from || !to) return showError("Pick both a start and an end time.");
-  // The picker only ever offers days capture actually recorded (see
-  // createDatePicker), so the one thing still worth checking here is the
-  // ordering - which no per-field constraint can express.
+  // Belt and braces: createDatePicker's own cross-field bounds already keep
+  // "from"/"to" from being set to an invalid pair through the UI, but a
+  // value can still reach here some other way (typed into the hidden input
+  // via devtools, a stale preset, ...).
   if (Date.parse(`${from}Z`) >= Date.parse(`${to}Z`)) {
     return showError("The start time must be before the end time.");
   }
@@ -1602,18 +1758,21 @@ async function loadPlayback() {
   $("load").disabled = false;
 
   const messages = [];
-  const fitPoints = [];
+  // The actual span of returned rows per source (only pushed when a source
+  // has any), unioned below to trim the loaded range to where data exists
+  // instead of idling the clock through a requested window that's mostly
+  // empty.
+  const dataBounds = [];
 
   if (ognResult.status === "fulfilled") {
     const data = ognResult.value;
     const tracks = parseTracks(data);
     state.playback = {
-      tracks, startMs: Date.parse(data.from), endMs: Date.parse(data.to),
+      tracks, startMs: Date.parse(`${from}Z`), endMs: Date.parse(`${to}Z`),
       resolution: data.resolution_seconds,
     };
-    messages.push(`OGN: ${tracks.length} track(s)`);
+    if (data.data_from) dataBounds.push({ startMs: Date.parse(data.data_from), endMs: Date.parse(data.data_to) });
     if (data.truncated) messages.push("OGN truncated — narrow the range or area");
-    for (const t of tracks) for (const p of t.points) fitPoints.push({ latitude: p.lat, longitude: p.lon });
   } else {
     // A valid empty range, not null: tick()/renderPlaybackFrame() key off
     // state.playback existing, and the clock still has to run even if OGN
@@ -1625,18 +1784,27 @@ async function loadPlayback() {
   if (artasResult.status === "fulfilled") {
     const data = artasResult.value;
     const tracks = parseTracks(data);
-    state.artas = { tracks, startMs: Date.parse(data.from), endMs: Date.parse(data.to) };
-    messages.push(tracks.length ? `ARTAS: ${tracks.length} track(s)` : "ARTAS: no data for this range");
+    state.artas = { tracks, startMs: Date.parse(`${from}Z`), endMs: Date.parse(`${to}Z`) };
+    if (data.data_from) dataBounds.push({ startMs: Date.parse(data.data_from), endMs: Date.parse(data.data_to) });
     if (data.truncated) messages.push("ARTAS truncated");
-    for (const t of tracks) for (const p of t.points) fitPoints.push({ latitude: p.lat, longitude: p.lon });
   } else {
     state.artas = null;
     messages.push(`ARTAS failed: ${artasResult.reason.message}`);
   }
 
+  // Union across sources, not intersection: a source with no coverage at all
+  // must not clip away another source's real data. Falls back to the full
+  // requested range only when neither source returned anything to union
+  // over (e.g. both empty, or both failed).
+  if (dataBounds.length) {
+    state.playback.startMs = Math.min(...dataBounds.map((b) => b.startMs));
+    state.playback.endMs = Math.max(...dataBounds.map((b) => b.endMs));
+  }
+
   state.clock = state.playback.startMs;
   state.playing = false;
   updatePlayButton();
+  resetMonitorTracking();
 
   const flagged = messages.filter((m) => /failed|truncated/.test(m));
   setStatus(messages.join(" · "), flagged.length ? "error" : "");
@@ -1644,6 +1812,20 @@ async function loadPlayback() {
     showError(flagged.join(" · "));
   } else {
     clearError();
+  }
+
+  // Fit to where the aircraft actually are at the moment playback starts
+  // (state.clock, just set above), not the bounding box of every point
+  // across the whole loaded range - the latter routinely zoomed out to fit
+  // flight paths that, from the clock's point of view, haven't happened yet.
+  const fitPoints = [];
+  for (const track of state.playback.tracks) {
+    const at = positionAt(track, state.clock);
+    if (at) fitPoints.push({ latitude: at.lat, longitude: at.lon });
+  }
+  for (const track of state.artas?.tracks ?? []) {
+    const at = artasPositionAt(track, state.clock);
+    if (at) fitPoints.push({ latitude: at.lat, longitude: at.lon });
   }
 
   state.fitted = false;
@@ -1836,6 +2018,7 @@ function renderArtasFrame() {
     map.getSource("artas-trail-dots")?.setData({ type: "FeatureCollection", features: [] });
     state.artasRendered = [];
     updateFilterCounts();
+    updateMonitor();
     return;
   }
 
@@ -1910,6 +2093,7 @@ function renderArtasFrame() {
     const chosen = rendered.find((a) => a.trackId === selectedId);
     if (chosen) LABEL_LAYERS.artas.details(chosen);
   }
+  updateMonitor();
 }
 
 /** Three-line data block for an ARTAS return: identity, altitude, ground
@@ -2189,6 +2373,202 @@ function renderAircraft(list) {
     const chosen = list.find((a) => a.address === selectedId);
     if (chosen) LABEL_LAYERS.aircraft.details(chosen);
   }
+  updateMonitor();
+}
+
+/* ------------------------------------------------------------- monitor -- */
+
+/** Great-circle distance in nautical miles - the unit separation minima are
+ *  actually published in, so the threshold compare needs no conversion. */
+function haversineNm(lat1, lon1, lat2, lon2) {
+  const rad = Math.PI / 180;
+  const dLat = (lat2 - lat1) * rad;
+  const dLon = (lon2 - lon1) * rad;
+  const h = Math.sin(dLat / 2) ** 2 +
+    Math.cos(lat1 * rad) * Math.cos(lat2 * rad) * Math.sin(dLon / 2) ** 2;
+  return 2 * EARTH_RADIUS_NM * Math.asin(Math.sqrt(h));
+}
+
+/** Looks up a monitor slot's current item on its own feed - state.rendered
+ *  for an "aircraft" slot, state.artasRendered for an "artas" one - through
+ *  the same LABEL_LAYERS registry everything else here is keyed by, so a
+ *  slot behaves identically regardless of which feed it names. */
+function findMonitorItem(slot) {
+  if (!slot) return null;
+  const config = LABEL_LAYERS[slot.layerId];
+  return config.items().find((item) => String(item[config.idProp]) === slot.id) ?? null;
+}
+
+/** Recomputes the monitored pair's separation and drives everything
+ *  downstream of it: the red icon/label recolour (monitorAlertFilter(), read
+ *  by the style expressions above), the map line between the two, and the
+ *  panel readout. Each slot can be an OGN aircraft or an ARTAS return in any
+ *  combination, so this always re-reads both from current state rather than
+ *  taking a list - it has no one feed to be handed. Called from the end of
+ *  both renderAircraft() and renderArtasFrame(), so it re-runs whenever
+ *  either feed's frame updates - harmless to run twice for one visual frame,
+ *  and necessary since either call alone only guarantees its own feed is
+ *  current for this frame, not the other slot's.
+ *
+ *  `min` is deliberately not reset here - it only resets when a slot changes
+ *  (assignMonitorSlot/clearMonitorSlot) or the reader asks (Reset closest),
+ *  so it keeps answering "closest they ever got" across every frame in
+ *  between, not just the current one. */
+function updateMonitor() {
+  const m = state.monitor;
+  const wasAlert = m.current?.alert ?? false;
+
+  const a = findMonitorItem(m.a);
+  const b = findMonitorItem(m.b);
+
+  if (!a || !b || a.lat == null || a.lon == null || b.lat == null || b.lon == null) {
+    m.current = null;
+  } else {
+    const horizontalNm = haversineNm(a.lat, a.lon, b.lat, b.lon);
+    const altFtA = LABEL_LAYERS[m.a.layerId].altFt(a);
+    const altFtB = LABEL_LAYERS[m.b.layerId].altFt(b);
+    const verticalFt = altFtA == null || altFtB == null ? null : Math.abs(altFtA - altFtB);
+    m.current = {
+      horizontalNm,
+      verticalFt,
+      alert: verticalFt != null
+        && verticalFt < MONITOR_VERTICAL_THRESHOLD_FT
+        && horizontalNm < MONITOR_HORIZONTAL_THRESHOLD_NM,
+    };
+    if (horizontalNm < m.min.horizontalNm) m.min.horizontalNm = horizontalNm;
+    if (verticalFt != null && verticalFt < m.min.verticalFt) m.min.verticalFt = verticalFt;
+  }
+
+  updateMonitorLine(m.current?.alert ? a : null, m.current?.alert ? b : null);
+  // The style expressions bake monitorAlertIdsFor() in as a literal, so a
+  // flip in which targets (or none) are alerting needs a rebuild - cheap,
+  // and only actually touches the map on the rare frame where it changes.
+  if ((m.current?.alert ?? false) !== wasAlert) refreshSelectionStyle();
+  refreshMonitorPanel();
+}
+
+/** The line and its midpoint distance label are only ever populated with
+ *  both endpoints or neither - see updateMonitor(), which passes both `a`
+ *  and `b` only while the pair is actually alerting. */
+function updateMonitorLine(a, b) {
+  const lineFeatures = [];
+  const labelFeatures = [];
+  if (a && b) {
+    lineFeatures.push({
+      type: "Feature",
+      geometry: { type: "LineString", coordinates: [[a.lon, a.lat], [b.lon, b.lat]] },
+      properties: {},
+    });
+    labelFeatures.push({
+      type: "Feature",
+      geometry: { type: "Point", coordinates: [(a.lon + b.lon) / 2, (a.lat + b.lat) / 2] },
+      properties: { label: monitorMapLabel(state.monitor.current) },
+    });
+  }
+  map.getSource("monitor-line")?.setData({ type: "FeatureCollection", features: lineFeatures });
+  map.getSource("monitor-line-label")?.setData({ type: "FeatureCollection", features: labelFeatures });
+}
+
+const monitorMapLabel = (current) =>
+  `${current.horizontalNm.toFixed(1)} NM\n${current.verticalFt == null ? NO_VALUE : Math.round(current.verticalFt)} ft`;
+
+/** Arms/disarms picking for one slot. While armed, the next click on an
+ *  "aircraft" or "artas" feature, or a search result on either layer (see
+ *  the map "click" and "search-results" handlers below), fills that slot
+ *  instead of its usual effect, rather than opening a second, parallel
+ *  selection UI. */
+function armMonitorPicking(slot) {
+  state.monitor.picking = state.monitor.picking === slot ? null : slot;
+  refreshMonitorPanel();
+}
+
+/** A new pair starts a new "closest they ever got" - carrying the old
+ *  minimum over would be answering the question for a pairing that no
+ *  longer exists. `layerId` is "aircraft" or "artas"; passing null for both
+ *  clears the slot (see clearMonitorSlot()). */
+function assignMonitorSlot(slot, layerId, id) {
+  const m = state.monitor;
+  m[slot] = layerId != null && id != null ? { layerId, id: String(id) } : null;
+  m.picking = null;
+  m.current = null;
+  m.min = { horizontalNm: Infinity, verticalFt: Infinity };
+  // Clears any highlight left over from the previous pair immediately - not
+  // guaranteed by updateMonitor()'s own before/after diff below, since
+  // m.current was just reset out from under it.
+  refreshSelectionStyle();
+  // Whatever was just picked is, by construction, in the current frame's own
+  // rendered list already - state.rendered/state.artasRendered, which
+  // updateMonitor() reads via findMonitorItem(), need no rebuilding here.
+  updateMonitor();
+}
+
+function clearMonitorSlot(slot) {
+  assignMonitorSlot(slot, null, null);
+}
+
+/** Keeps the monitored pair (a/b) but starts a fresh "closest they ever got" -
+ *  for a jump to a different time window or feed (mode switch, a new
+ *  playback load), not just a moment where one of the two briefly drops off
+ *  the feed, which updateMonitor() already handles on its own. */
+function resetMonitorTracking() {
+  state.monitor.current = null;
+  state.monitor.min = { horizontalNm: Infinity, verticalFt: Infinity };
+  updateMonitorLine(null, null);
+  refreshMonitorPanel();
+}
+
+/** Last-seen label for a slot that may or may not be in this frame's
+ *  rendered list - a monitored target that has briefly dropped off its feed
+ *  still needs a name in the panel, not a blank row. */
+function monitorSlotLabel(slot) {
+  if (!slot) return null;
+  const item = findMonitorItem(slot);
+  if (item) return LABEL_LAYERS[slot.layerId].monitorLabel(item);
+  return slot.layerId === "artas" ? `ARTAS TN${slot.id}` : slot.id;
+}
+
+function refreshMonitorPanel() {
+  const m = state.monitor;
+  const ready = Boolean(m.a && m.b);
+  const alert = m.current?.alert ?? false;
+
+  for (const slot of ["a", "b"]) {
+    $(`monitor-value-${slot}`).textContent = monitorSlotLabel(m[slot]) ?? "Not set";
+    $(`monitor-pick-${slot}`).classList.toggle("active", m.picking === slot);
+    $(`monitor-clear-${slot}`).disabled = !m[slot];
+  }
+  // A freshly loaded playback range starts at its own first instant, which
+  // often has no beacon yet (flights start at all different times within
+  // the window) - the ordinary "click one" hint is actively misleading if
+  // there is nothing on screen to click yet.
+  if (m.picking) {
+    const nothingVisible = !(state.rendered ?? []).length && !(state.artasRendered ?? []).length;
+    $("monitor-hint").textContent = nothingVisible && state.mode === "playback"
+      ? "Nothing visible at this moment - press ▶ or drag the scrubber forward, then click one (or search by name)."
+      : "Click an aircraft or ARTAS return on the map, or a search result.";
+  }
+  $("monitor-hint").hidden = !m.picking;
+
+  $("btn-monitor").classList.toggle("filtered", Boolean(m.a || m.b));
+  $("btn-monitor").classList.toggle("alert", alert);
+  $("badge-monitor").textContent = alert ? "!" : ready ? "2" : m.a || m.b ? "1" : "";
+
+  $("monitor-overlay").hidden = !ready;
+  if (!ready) return;
+
+  $("monitor-overlay").classList.toggle("alert", alert);
+  if (!m.current) {
+    $("monitor-h").textContent = "Not both visible";
+    $("monitor-v").textContent = "";
+  } else {
+    $("monitor-h").textContent = `${m.current.horizontalNm.toFixed(2)} NM`;
+    $("monitor-v").textContent =
+      m.current.verticalFt == null ? "—" : `${Math.round(m.current.verticalFt)} ft`;
+  }
+  $("monitor-h-min").textContent =
+    m.min.horizontalNm === Infinity ? "—" : `${m.min.horizontalNm.toFixed(2)} NM`;
+  $("monitor-v-min").textContent =
+    m.min.verticalFt === Infinity ? "—" : `${Math.round(m.min.verticalFt)} ft`;
 }
 
 /** One feature per breadcrumb.
@@ -2645,6 +3025,11 @@ function applyTheme(id) {
   map.setPaintProperty("trails", "line-color", theme.trail);
   map.setPaintProperty("track-casing", "line-color", theme.bg);
   map.setPaintProperty("track", "line-color", theme.selected);
+  // Not theme.selected: the monitor line is always the fixed alert red, so
+  // only its halo (which has to blend with the map, not the alert) follows
+  // the theme.
+  map.setLayoutProperty("monitor-line-label", "text-font", theme.fontStack);
+  map.setPaintProperty("monitor-line-label", "text-halo-color", theme.bg);
 
   map.setLayoutProperty("receivers", "icon-size", receiverIconSizeExpr(theme));
 
@@ -2951,6 +3336,7 @@ function setMode(mode) {
   // time; kept, they would join to the new positions as one continuous tail.
   state.history.clear();
   map.getSource("trail-dots")?.setData({ type: "FeatureCollection", features: [] });
+  resetMonitorTracking();
 
   if (mode === "live") {
     state.playing = false;
@@ -3014,8 +3400,12 @@ const pad2 = (n) => String(n).padStart(2, "0");
  * The value is written back to the hidden input untouched in format, so
  * loadPlayback()/setPresetRange() and every other reader are unaffected.
  */
-function createDatePicker(id) {
+function createDatePicker(id, otherId) {
   const input = $(id), button = $(`btn-${id}`), panel = $(`panel-${id}`);
+  // "from" must never land after "to", and "to" never before "from" - which
+  // end of that pair this instance is has to know its own direction: "to" is
+  // the upper picker, so it is the one bounded from below by the other.
+  const isUpperBound = id === "to";
   // The month currently on screen, which is not the same as the selected day:
   // paging back to look at an earlier month must not change the value.
   let viewMs = Date.now();
@@ -3025,16 +3415,27 @@ function createDatePicker(id) {
     return Number.isNaN(ms) ? null : new Date(ms);
   };
 
+  const otherParts = () => {
+    const otherInput = $(otherId);
+    const ms = otherInput.value ? Date.parse(`${otherInput.value}Z`) : NaN;
+    return Number.isNaN(ms) ? null : new Date(ms);
+  };
+
   const dayAvailable = (d) => {
     const a = state.availability;
     // Unconstrained until /availability has been read, rather than greying
     // out everything - a failed or slow fetch must not lock the picker.
-    if (!a?.days?.size) return true;
-    return a.days.has(utcDayKey(d));
+    if (a?.days?.size && !a.days.has(utcDayKey(d))) return false;
+    const other = otherParts();
+    if (!other) return true;
+    // utcDayKey is an ISO "YYYY-MM-DD" string, so lexicographic and
+    // chronological order agree.
+    return isUpperBound ? utcDayKey(d) >= utcDayKey(other) : utcDayKey(d) <= utcDayKey(other);
   };
 
   function render() {
     const selected = parts();
+    const other = otherParts();
     const view = new Date(viewMs);
     const year = view.getUTCFullYear(), month = view.getUTCMonth();
     const first = new Date(Date.UTC(year, month, 1));
@@ -3056,13 +3457,25 @@ function createDatePicker(id) {
 
     const hour = selected ? selected.getUTCHours() : 0;
     const minute = selected ? selected.getUTCMinutes() : 0;
+    // Only bites when the selected day is the same as the other picker's -
+    // any other day is already wholly before or after it, which the grid
+    // above has greyed out at the day level.
+    const sameDayBound = selected && other && utcDayKey(selected) === utcDayKey(other) ? other : null;
+    const boundHour = sameDayBound?.getUTCHours() ?? null;
+    const boundMinute = sameDayBound?.getUTCMinutes() ?? null;
+    const hourDisabled = (h) => boundHour != null && (isUpperBound ? h < boundHour : h > boundHour);
+    // Strict, matching loadPlayback()'s own "from must be before to" check -
+    // an equal instant is exactly as invalid as a reversed one.
+    const minuteDisabled = (m) =>
+      boundHour != null && hour === boundHour && (isUpperBound ? m <= boundMinute : m >= boundMinute);
+
     const hourOpts = Array.from({ length: 24 }, (_, h) =>
-      `<option value="${h}"${h === hour ? " selected" : ""}>${pad2(h)}</option>`).join("");
+      `<option value="${h}"${h === hour ? " selected" : ""}${hourDisabled(h) ? " disabled" : ""}>${pad2(h)}</option>`).join("");
     // Snaps to the nearest step below, so a value carried in from a preset
     // (which can land on any minute) still shows something truthful.
     const minuteSel = MINUTE_STEPS.reduce((best, m) => (m <= minute ? m : best), 0);
     const minuteOpts = MINUTE_STEPS.map((m) =>
-      `<option value="${m}"${m === minuteSel ? " selected" : ""}>${pad2(m)}</option>`).join("");
+      `<option value="${m}"${m === minuteSel ? " selected" : ""}${minuteDisabled(m) ? " disabled" : ""}>${pad2(m)}</option>`).join("");
 
     panel.innerHTML = `
       <div class="datepicker-head">
@@ -3086,6 +3499,10 @@ function createDatePicker(id) {
   function commit(dayKey, hour, minute) {
     input.value = `${dayKey}T${pad2(hour)}:${pad2(minute)}`;
     refreshButton();
+    // The counterpart's own greyed-out days/times depend on this value, so
+    // its open panel (if any) has to be redrawn now rather than the next
+    // time it happens to be opened.
+    datePickerById[otherId]?.refreshAvailability();
   }
 
   function refreshButton() {
@@ -3115,6 +3532,9 @@ function createDatePicker(id) {
     const hour = Number(panel.querySelector('[data-time="hour"]').value);
     const minute = Number(panel.querySelector('[data-time="minute"]').value);
     commit(utcDayKey(selected), hour, minute);
+    // Changing the hour can change which minutes are now out of bounds (and
+    // vice versa isn't possible, but this is cheap either way).
+    render();
   });
 
   button.onclick = (e) => {
@@ -3140,9 +3560,12 @@ function createDatePicker(id) {
 function setPickerValue(id, value) {
   $(id).value = value;
   datePickerById[id]?.refresh();
+  // A preset or mode switch can move either end without going through
+  // commit(), which is otherwise what keeps the counterpart's bounds in step.
+  datePickerById[id === "from" ? "to" : "from"]?.refreshAvailability();
 }
 
-const datePickerById = { from: createDatePicker("from"), to: createDatePicker("to") };
+const datePickerById = { from: createDatePicker("from", "to"), to: createDatePicker("to", "from") };
 const datePickers = Object.values(datePickerById);
 
 // Deliberately not inside map.on("load"): which days hold data is a property
@@ -3232,7 +3655,14 @@ $("search").oninput = (e) => renderSearchResults(searchAircraft(e.target.value),
 $("search-results").onclick = (e) => {
   const row = e.target.closest(".search-result[data-layer]");
   if (!row) return;
-  jumpToTarget(row.dataset.layer, row.dataset.id);
+  // A search result is as valid a pick as a map click - the map is often too
+  // crowded to find a specific target in, which is exactly what search is
+  // for. Either layer is a valid monitor slot (see monitorAlertFilter()).
+  if (state.monitor.picking) {
+    assignMonitorSlot(state.monitor.picking, row.dataset.layer, row.dataset.id);
+  } else {
+    jumpToTarget(row.dataset.layer, row.dataset.id);
+  }
   $("search").value = "";
   $("search-results").setAttribute("hidden", "");
 };
@@ -3282,6 +3712,18 @@ $("scrub").oninput = (e) => {
 
 $("reset-labels").onclick = resetLabelOffsets;
 
+$("btn-monitor").onclick = (e) => { e.stopPropagation(); togglePanel("monitor"); };
+for (const slot of ["a", "b"]) {
+  $(`monitor-pick-${slot}`).onclick = (e) => { e.stopPropagation(); armMonitorPicking(slot); };
+  $(`monitor-clear-${slot}`).onclick = (e) => { e.stopPropagation(); clearMonitorSlot(slot); };
+}
+$("monitor-reset").onclick = (e) => {
+  e.stopPropagation();
+  state.monitor.min = { horizontalNm: Infinity, verticalFt: Infinity };
+  refreshMonitorPanel();
+};
+refreshMonitorPanel();
+
 $("show-receivers").onchange = (e) =>
   map.setLayoutProperty("receivers", "visibility", e.target.checked ? "visible" : "none");
 
@@ -3297,6 +3739,8 @@ $("show-trails").onchange = (e) => {
 document.addEventListener("keydown", (e) => {
   if (e.target.tagName === "INPUT") return;
   if (e.code === "Space" && state.mode === "playback") { e.preventDefault(); $("play").click(); }
+  if (e.key === "Escape" && state.monitor.picking) { state.monitor.picking = null; refreshMonitorPanel(); }
 });
 
-setPresetRange(1);
+// The initial "from"/"to" default is set by loadAvailability() instead, once
+// the real latest-available time is known - see initialRangeSet.

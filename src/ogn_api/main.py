@@ -213,6 +213,12 @@ def playback(
     if truncated:
         rows = rows[:MAX_PLAYBACK_POINTS]
 
+    # The actual span of returned rows, distinct from the requested window -
+    # lets the frontend trim playback to where data exists instead of idling
+    # through empty time. None when the range has no data at all.
+    data_from = min((row["bucket"] for row in rows), default=None)
+    data_to = max((row["bucket"] for row in rows), default=None)
+
     tracks: dict[str, dict[str, Any]] = {}
     for row in rows:
         # flight_seq splits an address's points into separate flights, so a
@@ -247,6 +253,8 @@ def playback(
     return {
         "from": window.start,
         "to": window.end,
+        "data_from": data_from,
+        "data_to": data_to,
         "resolution_seconds": int(resolution.total_seconds()),
         "flight_gap_minutes": int(FLIGHT_GAP.total_seconds() // 60),
         "bbox": list(box) if box else None,
@@ -295,6 +303,12 @@ def artas_playback(
     if truncated:
         rows = rows[:MAX_PLAYBACK_POINTS]
 
+    # The actual span of returned rows, distinct from the requested window -
+    # lets the frontend trim playback to where data exists instead of idling
+    # through empty time. None when the range has no data at all.
+    data_from = min((row["bucket"] for row in rows), default=None)
+    data_to = max((row["bucket"] for row in rows), default=None)
+
     tracks: dict[str, dict[str, Any]] = {}
     for row in rows:
         # Grouped by track_number, not flight_guid - see the comment on
@@ -330,6 +344,8 @@ def artas_playback(
     return {
         "from": window.start,
         "to": window.end,
+        "data_from": data_from,
+        "data_to": data_to,
         "resolution_seconds": int(resolution.total_seconds()),
         "bbox": list(box) if box else None,
         "points": sum(len(t["points"]) for t in tracks.values()),

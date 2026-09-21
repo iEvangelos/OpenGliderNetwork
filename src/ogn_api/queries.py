@@ -152,8 +152,18 @@ RECEIVERS_SQL = """
 
 # No retention policy on aircraft_positions (see db/migrations/001), so the
 # earliest row is the true start of history, not a rolling window edge.
+#
+# GREATEST/LEAST rather than a UNION of the two tables: same reasoning as
+# COVERAGE_DAYS_SQL below (ARTAS is a manually requested, after-the-fact
+# import that routinely covers days outside anything OGN captured) - a picker
+# whose default range is capped at aircraft_positions' own latest would
+# silently exclude a newer ARTAS-only import from ever being the default "to".
+# Postgres's GREATEST/LEAST ignore a NULL input rather than propagating it, so
+# one table being empty still yields the other table's bound rather than NULL.
 AVAILABILITY_SQL = """
-    SELECT min(time) AS earliest, max(time) AS latest FROM aircraft_positions
+    SELECT
+        LEAST((SELECT min(time) FROM aircraft_positions), (SELECT min(time) FROM artas_positions)) AS earliest,
+        GREATEST((SELECT max(time) FROM aircraft_positions), (SELECT max(time) FROM artas_positions)) AS latest
 """
 
 # Which days actually hold positions, for greying out empty dates in the

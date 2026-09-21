@@ -95,6 +95,25 @@
       </div>
     </div>
     <div class="filter">
+      <button id="btn-monitor" class="filter-btn">Monitor <span class="badge" id="badge-monitor"></span> ▾</button>
+      <div class="filter-panel" id="panel-monitor" hidden>
+        <div class="monitor-slot">
+          <span class="monitor-slot-tag">A</span>
+          <span class="monitor-slot-value" id="monitor-value-a">Not set</span>
+          <button type="button" class="monitor-pick" id="monitor-pick-a">Pick</button>
+          <button type="button" class="monitor-clear" id="monitor-clear-a" aria-label="Clear slot A">×</button>
+        </div>
+        <div class="monitor-slot">
+          <span class="monitor-slot-tag">B</span>
+          <span class="monitor-slot-value" id="monitor-value-b">Not set</span>
+          <button type="button" class="monitor-pick" id="monitor-pick-b">Pick</button>
+          <button type="button" class="monitor-clear" id="monitor-clear-b" aria-label="Clear slot B">×</button>
+        </div>
+        <p class="muted monitor-hint" id="monitor-hint" hidden>Click an aircraft or ARTAS return on the map, or a search result.</p>
+        <div class="filter-actions"><button type="button" id="monitor-reset">Reset closest</button></div>
+      </div>
+    </div>
+    <div class="filter">
       <button id="btn-view" class="filter-btn">View ▾</button>
       <div class="filter-panel" id="panel-view" hidden>
         <div class="filter-options" id="options-theme">
@@ -106,7 +125,7 @@
           <input type="range" id="basemap-opacity" min="5" max="60" step="5" value="15" aria-label="Basemap opacity">
         </div>
         <div class="filter-options view-display">
-          <label class="toggle"><input type="checkbox" id="show-receivers" checked> Ground stations</label>
+          <label class="toggle"><input type="checkbox" id="show-receivers"> Ground stations</label>
           <label class="toggle"><input type="checkbox" id="show-trails" checked> Trail dots</label>
           <button id="reset-labels">Reset label positions</button>
         </div>
@@ -148,6 +167,19 @@
   </dl>
   <p id="d-note" class="muted note" hidden></p>
 </aside>
+
+<!-- Lives outside panel-monitor deliberately: a HUD readout, not a filter
+     control, so it stays on screen whether or not the Monitor dropdown is
+     open - see refreshMonitorPanel(). -->
+<div class="monitor-overlay" id="monitor-overlay" hidden>
+  <div class="monitor-current">
+    <span id="monitor-h">—</span>
+    <span id="monitor-v">—</span>
+  </div>
+  <div class="monitor-min muted">
+    Closest: <span id="monitor-h-min">—</span> · <span id="monitor-v-min">—</span>
+  </div>
+</div>
 
 <div id="error" hidden></div>
 
