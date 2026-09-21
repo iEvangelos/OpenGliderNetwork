@@ -161,9 +161,17 @@ AVAILABILITY_SQL = """
 # its own span (an ingester stopped overnight leaves a day with nothing), and a
 # picker offering those dates sends the reader to an empty map with no
 # explanation. One row per day, so this stays small however long capture runs.
+#
+# Unioned with artas_positions: ARTAS is a manually requested, after-the-fact
+# import, so its days routinely fall outside anything OGN ever captured (or
+# fall on a day OGN's ingester happened to be down) - a picker driven by
+# aircraft_positions alone would grey out a day that has ARTAS data to show.
 COVERAGE_DAYS_SQL = """
     SELECT DISTINCT date_trunc('day', time)::date AS day
     FROM aircraft_positions
+    UNION
+    SELECT DISTINCT date_trunc('day', time)::date AS day
+    FROM artas_positions
     ORDER BY day
 """
 
