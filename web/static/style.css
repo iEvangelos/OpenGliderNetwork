@@ -59,15 +59,50 @@ button:disabled { opacity: .45; cursor: not-allowed; }
 
 label { color: var(--muted); display: flex; align-items: center; gap: 5px; }
 
-input[type="datetime-local"] {
-  background: #0d1117;
-  color: var(--text);
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  padding: 4px 7px;
-  font: inherit;
-  color-scheme: dark;
+/* Date range pickers. The field is a .filter (so it inherits the existing
+   dropdown-panel positioning and the click-outside-to-close behaviour every
+   other panel already has); only the calendar grid inside it is new. */
+.datefield { display: flex; align-items: center; gap: 5px; }
+.datefield-label { color: var(--muted); }
+.datefield .filter-btn { font-variant-numeric: tabular-nums; min-width: 15ch; }
+
+.datepicker { padding: 8px; min-width: 236px; }
+.datepicker-head {
+  display: flex; align-items: center; justify-content: space-between;
+  margin-bottom: 6px;
 }
+.datepicker-head button {
+  padding: 2px 8px; line-height: 1.4;
+}
+.datepicker-month { color: var(--text); font-size: 12px; }
+
+.datepicker-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; }
+.datepicker-dow {
+  color: var(--muted); font-size: 10px; text-align: center; padding: 2px 0;
+}
+.datepicker-day {
+  padding: 5px 0; font-size: 12px; text-align: center;
+  border: 1px solid transparent; border-radius: 4px;
+  background: none; color: var(--text); font-family: inherit; cursor: pointer;
+}
+.datepicker-day:hover:not(:disabled) { background: #21262d; }
+/* A day capture never recorded. Dimmed and inert rather than hidden, so the
+   shape of what *is* available stays readable. */
+.datepicker-day:disabled { color: #30363d; cursor: default; }
+.datepicker-day.selected { border-color: var(--accent); color: var(--accent); }
+.datepicker-day.blank { visibility: hidden; }
+
+.datepicker-time {
+  display: flex; align-items: center; gap: 5px;
+  margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--border);
+  color: var(--muted); font-size: 12px;
+}
+.datepicker-time select {
+  background: #0d1117; color: var(--text);
+  border: 1px solid var(--border); border-radius: 6px;
+  padding: 3px 5px; font: inherit;
+}
+.datepicker-time .spacer { margin-left: auto; }
 
 .search-wrap { position: relative; }
 #search {
@@ -90,11 +125,6 @@ input[type="datetime-local"] {
 .search-result .addr { margin-left: auto; color: var(--muted); font-size: 11px; }
 .search-result.empty { color: var(--muted); cursor: default; }
 .search-result.empty:hover { background: none; }
-
-.preset-group { display: flex; gap: 3px; margin-left: 4px; }
-.preset { padding: 4px 8px; font-size: 12px; }
-
-#availability-hint { font-size: 12px; white-space: nowrap; }
 
 #load-progress { width: 80px; height: 6px; accent-color: var(--accent); }
 
@@ -124,7 +154,11 @@ input[type="datetime-local"] {
 #clock { min-width: 19ch; text-align: center; color: var(--accent); }
 .speeds { display: flex; gap: 3px; }
 .speed { padding: 4px 9px; font-size: 12px; }
-#playback-summary { color: var(--muted); font-size: 12px; min-width: 16ch; text-align: right; }
+
+/* The transport bar sits over MapLibre's own bottom-right zoom/scale
+   controls (body.playback is toggled by setMode()) - raise them clear of it
+   rather than letting the bar cover the "-" button. */
+body.playback .maplibregl-ctrl-bottom-right { bottom: 56px; }
 
 .mono { font-family: ui-monospace, "SF Mono", Menlo, monospace; }
 .muted { color: var(--muted); }
@@ -133,30 +167,67 @@ input[type="datetime-local"] {
 
 #details {
   position: absolute;
-  top: 60px; right: 12px;
-  width: 260px;
-  padding: 14px 16px;
+  /* top is set from JS (positionDetailsPanel()) to the bar's own measured
+     bottom edge, not a fixed px guess - the bar wraps to two rows in a
+     narrow viewport, and a fixed offset only ever cleared one. */
+  right: 16px;
+  width: 280px;
+  padding: 18px 20px;
   background: var(--panel);
-  backdrop-filter: blur(8px);
-  border: 1px solid var(--border);
-  border-radius: 10px;
+  backdrop-filter: blur(10px);
+  /* Coloured per selection kind (OGN vs ARTAS) via --details-accent, set
+     alongside the tab's colour in showDetails()/showArtasDetails() - falls
+     back to the plain border colour before anything is ever selected. */
+  border: 2px solid var(--details-accent, var(--border));
+  border-radius: 14px;
   z-index: 10;
 }
-#details h2 { margin: 0 0 2px; font-size: 17px; }
-#details p { margin: 0 0 10px; font-size: 12px; }
-#details dl { display: grid; grid-template-columns: auto 1fr; gap: 5px 12px; margin: 0; }
-#details dt { color: var(--muted); font-size: 12px; }
-#details dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+#details-tab {
+  position: absolute;
+  /* Anchored to the bottom, not the top - it's a flap hanging off the box's
+     lower-left corner with a gap above it, not a strip running its full
+     height. Width/height are both content-sized (no fixed height): the text
+     stays on one line because nothing constrains it to wrap. */
+  bottom: -2px; left: -24px;
+  width: 22px;
+  padding: 10px 4px;
+  background: var(--panel);
+  border: 2px solid var(--details-accent, var(--border));
+  border-radius: 10px 10px 0 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  writing-mode: vertical-rl;
+  transform: rotate(180deg);
+  white-space: nowrap;
+  /* Same colour as the box border, not white - the tab is an outlined flap
+     in the panel's own dark background, not a solid colour block. */
+  color: var(--details-accent, var(--border));
+  font-weight: 800;
+  /* Deliberately small - at 19px this filled nearly the whole box on the
+     6-row OGN panel, since tab height is just text-length x font-size with
+     nothing tying it to the box's own (variable, row-count-dependent)
+     height. Smaller font is what keeps a visible gap above it reliable
+     across both the 6-row OGN and 7-row ARTAS panels. */
+  font-size: 12px;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+}
+#details h2 { margin: 0 0 4px; font-size: 26px; font-weight: 800; }
+#details p { margin: 0 0 16px; font-size: 13px; }
+#details dl { display: grid; grid-template-columns: auto 1fr; gap: 9px 14px; margin: 0; }
+#details dt { color: var(--muted); font-size: 14px; }
+#details dd { margin: 0; text-align: right; font-size: 18px; font-weight: 700; font-variant-numeric: tabular-nums; }
 #details .note {
-  margin: 10px 0 0;
-  padding-top: 8px;
+  margin: 14px 0 0;
+  padding-top: 10px;
   border-top: 1px solid var(--border);
   font-size: 11px;
 }
 #details-close {
-  position: absolute; top: 8px; right: 8px;
+  position: absolute; top: 10px; right: 10px;
   border: none; background: none; color: var(--muted);
-  font-size: 20px; line-height: 1; padding: 2px 6px;
+  font-size: 22px; line-height: 1; padding: 2px 6px;
 }
 
 /* ---- filters ---- */

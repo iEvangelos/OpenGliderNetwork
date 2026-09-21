@@ -6,20 +6,42 @@ dist/
 wheels/
 *.egg-info
 
+# Test caches
+.pytest_cache/
+.coverage
+htmlcov/
+
 # Virtual environments
 .venv
 
-# Generated APRS beacon output
+# Generated/ingested data - live APRS capture output, DDB snapshots,
+# AIP/airspace downloads, and imported ARTAS exports. All produced at
+# runtime; never sync any of it.
 data/
 
-# macOS generated files
-.DS_Store
+# ARTAS radar data, guarded again by name and not just by location above:
+# $OGN_ARTAS_DIR can point the importer's incoming/imported/failed folders
+# outside data/, and this must still catch them. Never sync ARTAS data.
+**/artas/incoming/
+**/artas/imported/
+**/artas/failed/
+**/Artas_*.csv
 
 # Secrets - never commit actual credentials, only .env.example
 .env
+.env.*
+!.env.example
+
+# macOS / Windows generated files
+.DS_Store
+Thumbs.db
+
+# Editor / IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
 
 # Claude - ignore the local Claude preferences directory
 .claude/
-
-# VS Code - ignore the local VS Code settings directory
-.vscode/

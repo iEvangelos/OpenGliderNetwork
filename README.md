@@ -113,6 +113,56 @@ Expect roughly a third of observed aircraft to resolve. Gliders match at about
 91%, but ICAO-addressed ADS-B traffic is mostly absent — it is a glider registry,
 and airliners are not in it.
 
+## ARTAS imports
+
+ARTAS is EUROCONTROL's multi-sensor tracker — the fused radar picture a
+controller actually sees, as opposed to the FLARM/OGN feed, which carries
+aircraft ATC often cannot see at all. There is no live access to it here: a
+window is requested after the fact and arrives as a decoded CSV, so the import
+is a folder and a command rather than a listener.
+
+Drop the CSVs in and run it:
+
+```bash
+uv run ogn-artas-import
+```
+
+```
+data/artas/incoming/    drop CSVs here
+data/artas/imported/    moved here once loaded
+data/artas/failed/      moved here if they could not be, with the reason logged
+```
+
+What is left in `incoming/` is what has not gone in, so the folder answers
+"did that load?" without consulting the database. `--dry-run` reports what each
+file would contribute and changes nothing.
+
+**Re-running is safe**, which matters because the alternative — silently
+doubled tracks — is invisible until someone notices an aircraft flying in
+formation with itself. Two separate guards, because they catch different
+mistakes:
+
+- The `artas_imports` ledger refuses a file whose *contents* have been loaded
+  before, identified by SHA-256 rather than by name, so a rename is still
+  recognised and an edited file is still treated as new.
+- A unique index on `(time, track_number)` refuses individual fixes already
+  present, which is what makes two *different* exports with overlapping
+  windows safe — each contributes only the fixes the other did not.
+
+Positions outside the capture area are dropped at load rather than stored and
+filtered later, so ARTAS coverage matches FLARM coverage by construction. The
+area comes from `OGN_APRS_FILTER` — the same setting the ingester uses, so the
+two cannot drift apart.
+
+A file is imported in one transaction: it lands whole or not at all, and a bad
+file leaves every earlier file imported. Unexpected columns fail the file
+loudly and name what is missing, rather than half-loading a changed export
+format.
+
+This writes, so it connects as the owner account and runs on the host, the
+same way `ogn-stats` does, against the published Postgres port — never from
+the API, which deliberately holds a read-only role.
+
 ## Reports
 
 ```bash
@@ -293,6 +343,7 @@ blank canvas that looks like missing data.
 | `OGN_LIVE_WINDOW_SECONDS` | `120` | How recently an aircraft must have been heard to count as live. |
 | `OGN_FLIGHT_GAP_MINUTES` | `10` | Silence after which a track is treated as a new flight. |
 | `OGN_MAX_PLAYBACK_DAYS` | `7` | Longest range `/playback` will accept. |
+| `OGN_ARTAS_DIR` | `data/artas` | Folder holding `incoming/`, `imported/` and `failed/` for ARTAS CSV imports. |
 
 ## Liveness
 

@@ -120,9 +120,16 @@ def health() -> dict[str, Any]:
 
 @app.get("/availability")
 def availability() -> dict[str, Any]:
-    """Time bounds of the captured history, for constraining a playback picker."""
+    """Time bounds of the captured history, for constraining a playback picker.
+
+    `days` lists the dates that actually hold positions. The bounds alone are
+    not enough to drive a picker: capture has genuine holes inside its own
+    span, and offering those dates sends the reader to an empty map with no
+    explanation.
+    """
     row = fetch(queries.AVAILABILITY_SQL, {})[0]
-    return {"earliest": row["earliest"], "latest": row["latest"]}
+    days = [r["day"].isoformat() for r in fetch(queries.COVERAGE_DAYS_SQL, {})]
+    return {"earliest": row["earliest"], "latest": row["latest"], "days": days}
 
 
 @app.get("/live")
@@ -247,6 +254,86 @@ def playback(
         "tracks": list(tracks.values()),
         # Never silently clipped: a caller must be able to tell a truncated
         # track from a real one.
+        "truncated": truncated,
+    }
+
+
+@app.get("/artas/playback")
+def artas_playback(
+    window: Annotated[PlaybackWindow, Depends()],
+    bbox: Annotated[
+        str | None,
+        Query(description="west,south,east,north in degrees; omit for everywhere"),
+    ] = None,
+    resolution_seconds: Annotated[
+        int | None,
+        Query(ge=1, le=3600, description="override the automatic resolution"),
+    ] = None,
+) -> dict[str, Any]:
+    """ARTAS (EUROCONTROL system track) returns over a time range.
+
+    Unlike /playback this is never live - ARTAS is only ever a historical,
+    manually-requested export, loaded ahead of time by a separate import tool.
+    A range with nothing loaded for it returns an empty tracks list rather than
+    an error, so the frontend can distinguish "no ARTAS for this window" from
+    a request that failed outright.
+    """
+    box = _parse_bbox(bbox)
+    resolution = (
+        timedelta(seconds=resolution_seconds)
+        if resolution_seconds
+        else queries.resolution_for(window.span)
+    )
+
+    rows = fetch(
+        queries.ARTAS_PLAYBACK_SQL,
+        queries.artas_playback_params(
+            window.start, window.end, resolution, MAX_PLAYBACK_POINTS + 1, box
+        ),
+    )
+    truncated = len(rows) > MAX_PLAYBACK_POINTS
+    if truncated:
+        rows = rows[:MAX_PLAYBACK_POINTS]
+
+    tracks: dict[str, dict[str, Any]] = {}
+    for row in rows:
+        # Grouped by track_number, not flight_guid - see the comment on
+        # ARTAS_PLAYBACK_SQL for why: flight_guid only covers part of a
+        # track_number's own span in the data this was built against.
+        key = str(row["track_number"])
+        track = tracks.get(key)
+        if track is None:
+            track = tracks[key] = {
+                "flight_guid": row["flight_guid"],
+                "track_number": row["track_number"],
+                "callsign": row["callsign"],
+                "ac_id": row["ac_id"],
+                "flight_identifier": row["flight_identifier"],
+                "points": [],
+            }
+        track["points"].append(
+            {
+                "t": row["bucket"],
+                "lat": row["latitude"],
+                "lon": row["longitude"],
+                "mode_a": row["mode_a"],
+                "mode_c": row["mode_c"],
+                "calculated_height": row["calculated_height"],
+                "selected_flight_level": row["selected_flight_level"],
+                "ground_speed_kt": row["ground_speed_kt"],
+                "calculated_ground_speed_kt": row["calculated_ground_speed_kt"],
+                "track_type": row["track_type"],
+                "coasting": row["coasting"],
+            }
+        )
+
+    return {
+        "from": window.start,
+        "to": window.end,
+        "resolution_seconds": int(resolution.total_seconds()),
+        "bbox": list(box) if box else None,
+        "points": sum(len(t["points"]) for t in tracks.values()),
+        "tracks": list(tracks.values()),
         "truncated": truncated,
     }
 
