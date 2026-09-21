@@ -61,6 +61,13 @@ const THEMES = {
     aircraft: "#e6edf3",
     selected: "#ffd166",
     trail: "#8b949e",
+    // How a selection is shown, for every label-bearing layer alike - this is
+    // a property of the map style, never of which feed the aircraft came
+    // from. "recolour" tints the icon and its data block to `selected`;
+    // "box" leaves both alone and draws an outline round the data block
+    // instead (the ATC convention, see the radar theme). See
+    // iconImageExpr()/textColorExpr()/selectBoxVisibility().
+    selectionStyle: "recolour",
     // CTR and CTA share a hue and separate by depth, which reads as "same
     // family, different tier" - they are the two that nest around an airport.
     // Pushed well apart in both lightness and saturation (a pale straw vs. a
@@ -89,21 +96,30 @@ const THEMES = {
     // trait of the theme, so it lives in state.basemapVisible instead.
     backgroundColor: "#000000",
     fontStack: ["JetBrains Mono Regular"],
-    // Uniform phosphor green for the return and its label, rather than the
-    // per-field amber/green coding a real ATC display uses - that convention
-    // needs a data block the reader has been trained on, and adds a second
-    // colour axis for no benefit here.
-    aircraft: "#33ff66",
-    // White rather than reusing the dark theme's amber: it reads as a
-    // distinct "this one is highlighted" state against the green/blue
-    // palette instead of competing with the blue airspace for the same
-    // "important" register amber usually holds.
+    // AircraftPositionGreen: the return/icon itself.
+    aircraft: "#89DD5E",
+    // CallsignGreen: the data-block text, deliberately a different green from
+    // the return above - real ATC displays do separate the two, and this is
+    // now the icon/text split that convention needs.
+    aircraftText: "#7FCE57",
+    // White rather than reusing an amber: it reads as a distinct "this one is
+    // highlighted" state against the green/amber data-field palette instead
+    // of competing with SelectedLevelAmber for the same register. Under this
+    // theme it is the *box* colour rather than a tint - see selectionStyle.
     selected: "#ffffff",
-    trail: "#1c7a41",
-    airspace: null,
-    // One blue for CTR/CTA/TMA alike - real radar sector boundaries are
-    // identified by position and label, not by a rainbow of hues.
-    airspaceUniform: "#2fb8e0",
+    // A radar scope highlights the data block, not the return: the contact
+    // itself keeps its own colour (which encodes sensor type, not UI state).
+    selectionStyle: "box",
+    // TrailDotAmber: breadcrumbs read as history, not as more of the current
+    // return, so they get their own colour rather than a dimmed green.
+    trail: "#8A6720",
+    // SelectedLevelAmber: not a UI-selection colour - specifically the
+    // Selected Flight Level (Mode S EHS) field in a data block, distinct from
+    // TrailDotAmber above. See showArtasDetails()/setSflRow().
+    selectedLevel: "#A97E29",
+    // CASLineYellow (CTR), CASLineCyan (CTA), RangeLineGreen (TMA).
+    airspace: { CTR: "#99992F", CTA: "#327374", TMA: "#285F46" },
+    airspaceUniform: null,
     // A wash over the sector areas is not how a radar scope reads; only the
     // boundary lines are drawn.
     airspaceFillEnabled: false,
@@ -169,14 +185,40 @@ const AERODROME_PANEL_VALUE = "AERODROME";
 const AIRCRAFT_TEXT_SIZE = 11;
 const DEFAULT_LABEL_OFFSET = [0, 1.2];
 
+// Gap between an aircraft symbol and the start of its label's leader line, so
+// the line points at the return rather than appearing to sprout from it.
+// Deliberately small - just enough to read as detached.
+const LEADER_ICON_GAP_PX = 6;
+
 // Breadcrumbs behind every aircraft, giving direction of travel at a glance
 // without a line per aircraft turning the map into a ball of wool.
 const TRAIL_DOTS = 6;
+
+// Shared by the "trail-dots" and "artas-trail-dots" layers: two gradients at
+// once, dots shrink and fade with age so the tail reads as motion rather than
+// a row of identical markers, and the whole set shrinks at low zoom where
+// hundreds of aircraft would otherwise merge into speckle. `age` is 1 for the
+// dot nearest the aircraft, counting back.
+const TRAIL_DOT_RADIUS_EXPR = [
+  "interpolate", ["linear"], ["zoom"],
+  6, ["interpolate", ["linear"], ["get", "age"], 1, 1.6, TRAIL_DOTS, 1.0],
+  12, ["interpolate", ["linear"], ["get", "age"], 1, 3.0, TRAIL_DOTS, 1.8],
+];
+// Deliberately weak. These sit behind every aircraft on the map at once, so
+// anything more assertive competes with the aircraft themselves. The oldest
+// dot still has to be visible though - a tail that fades to nothing reads as
+// three dots, not six.
+const TRAIL_DOT_OPACITY_EXPR = ["interpolate", ["linear"], ["get", "age"], 1, 0.55, TRAIL_DOTS, 0.22];
 
 // Dots are spaced by time, not by fix. Beacons arrive every second or two, so
 // six consecutive ones would sit inside the icon at any usable zoom; at 15s
 // apart the six span 90 seconds, which is a visible tail on a circuit.
 const TRAIL_DOT_SPACING_MS = 15000;
+
+// A real radar contact holds position between sweeps rather than gliding
+// smoothly toward the next one - see renderArtasFrame(). 6s is a typical
+// primary/secondary revisit period.
+const ARTAS_REFRESH_MS = 6000;
 
 // History window for the selected aircraft's track. Long enough for a soaring
 // flight; the response is then cut back to the current flight, so asking for
@@ -233,6 +275,19 @@ const ICON_FOR_TYPE = {
 };
 const iconFor = (type) => ICON_FOR_TYPE[type] ?? "generic";
 
+// ARTAS (EUROCONTROL system track) return symbols - the ATC convention this
+// overlay exists to replicate: a plus for primary-only, a cross for Mode S
+// (secondary), both together for a combined return. Unlike the aircraft
+// icons above these are never rotated by heading - a radar return has no
+// silhouette or heading of its own, only the fused track does.
+const ARTAS_ICON_SOURCES = {
+  psr: "icons/psr.svg",
+  mds: "icons/mds.svg",
+  "mds-psr": "icons/mds-psr.svg",
+};
+const ARTAS_ICON_FOR_TRACK_TYPE = { PSR: "psr", MDS: "mds", MDS_PSR: "mds-psr" };
+const artasIconFor = (trackType) => ARTAS_ICON_FOR_TRACK_TYPE[trackType] ?? "mds-psr";
+
 // OGN aircraft type codes. 10 and 14 are unallocated in the specification but
 // do appear in the feed, so they are listed rather than silently unlabelled.
 const AIRCRAFT_TYPES = {
@@ -245,7 +300,13 @@ const AIRCRAFT_TYPES = {
 // Transmission sources, as derived by the API from dstcall. beacon_type cannot
 // be used here: the parser collapses ADS-B, ADS-L and plain APRS all into
 // "unknown", which would make an ADS-B filter impossible.
+// ARTAS sits first: it is not a transmission technology like the rest of this
+// list, it is EUROCONTROL's fused radar track for the same traffic - what ATC
+// actually saw, requested and loaded separately from everything below it. It
+// shares this filter list rather than getting its own panel because "show/
+// hide a source" is exactly what a reader wants to do with it too.
 const SOURCES = [
+  "ARTAS",
   "FLARM", "ADS-B", "ADS-L", "APRS", "PilotAware", "SafeSky", "FANET",
   "OGN tracker", "Naviter", "FlyMaster", "Capturs", "LT24", "MicroTrak",
   "Skylines", "Spider", "SPOT", "InReach", "Other",
@@ -255,10 +316,16 @@ const state = {
   mode: "live",
   live: null,               // last /live payload
   playback: null,           // { tracks, startMs, endMs, resolution }
+  artas: null,              // { tracks, startMs, endMs } - historical only, loaded with playback
+  artasRendered: null,      // last list renderArtasFrame() drew, for filter counts
   clock: 0,                 // virtual time in playback, epoch ms
   playing: false,
   speed: 1,
-  selected: null,           // address
+  // One selection across every label-bearing layer: { layerId, id } or null.
+  // Not one field per feed - an OGN aircraft and an ARTAS return are the same
+  // kind of thing as far as "the reader has picked this one" goes, and the
+  // details panel can only ever describe one of them at a time.
+  selected: null,
   lastFrame: 0,
   fitted: false,
   // Live has no history of its own - /live is one position per aircraft - so
@@ -277,7 +344,7 @@ const state = {
   basemapVisible: initialBasemapVisible(),
   basemapOpacity: initialBasemapOpacity(),
   availability: null,       // { earliestMs, latestMs } - bounds of captured history
-  labelOffsets: new Map(),  // address -> [dx, dy] em offset, from right-drag (wireLabelDrag)
+  labelOffsets: new Map(),  // "layerId:id" -> [dx, dy] em offset, from right-drag (wireLabelDrag, LABEL_LAYERS)
 };
 
 const $ = (id) => document.getElementById(id);
@@ -340,6 +407,7 @@ async function initMap() {
     captureBasemapLayers();
     await registerAircraftIcons(THEMES.dark);
     await registerReceiverIcons(THEMES.dark);
+    await registerArtasIcons(THEMES.dark);
 
     // First, so every later layer draws over them. Airspace and aerodromes are
     // context for the traffic rather than things to read on their own.
@@ -399,30 +467,17 @@ async function initMap() {
 
     // Above the receivers so an aircraft's own history is never buried under a
     // ground station, but below the icons so a dot never sits on top of one.
+    // Shared by "trail-dots" (OGN) and "artas-trail-dots" below - same visual
+    // language for a breadcrumb regardless of source.
     map.addSource("trail-dots", emptySource());
     map.addLayer({
       id: "trail-dots",
       type: "circle",
       source: "trail-dots",
       paint: {
-        // Two gradients at once: dots shrink and fade with age, so the tail
-        // reads as motion rather than as a row of identical markers, and the
-        // whole set shrinks at low zoom where hundreds of aircraft would
-        // otherwise merge into speckle. `age` is 1 for the dot nearest the
-        // aircraft, counting back.
-        "circle-radius": [
-          "interpolate", ["linear"], ["zoom"],
-          6, ["interpolate", ["linear"], ["get", "age"], 1, 1.6, TRAIL_DOTS, 1.0],
-          12, ["interpolate", ["linear"], ["get", "age"], 1, 3.0, TRAIL_DOTS, 1.8],
-        ],
-        "circle-color": trailDotsColorExpr(THEMES.dark),
-        // Deliberately weak. These sit behind every aircraft on the map at once,
-        // so anything more assertive competes with the aircraft themselves. The
-        // oldest dot still has to be visible though - a tail that fades to
-        // nothing reads as three dots, not six.
-        "circle-opacity": [
-          "interpolate", ["linear"], ["get", "age"], 1, 0.55, TRAIL_DOTS, 0.22,
-        ],
+        "circle-radius": TRAIL_DOT_RADIUS_EXPR,
+        "circle-color": trailDotsColorExpr("aircraft", THEMES.dark),
+        "circle-opacity": TRAIL_DOT_OPACITY_EXPR,
       },
     });
 
@@ -438,7 +493,7 @@ async function initMap() {
       source: "label-leaders",
       layout: { "line-cap": "round" },
       paint: {
-        "line-color": aircraftTextColorExpr(THEMES.dark),
+        "line-color": textColorExpr("aircraft", THEMES.dark),
         "line-width": 1,
         "line-opacity": 0.85,
       },
@@ -452,15 +507,15 @@ async function initMap() {
       layout: {
         // Picks the per-type icon and its state variant in one expression, so
         // selecting an aircraft is a style change rather than a re-render.
-        "icon-image": aircraftIconImageExpr(),
+        "icon-image": iconImageExpr("aircraft", THEMES.dark),
         "icon-rotate": ["get", "track"],
         "icon-rotation-alignment": "map",
         "icon-allow-overlap": true,
-        "icon-size": aircraftIconSizeExpr(THEMES.dark),
+        "icon-size": iconSizeExpr("aircraft", THEMES.dark),
         "text-field": ["get", "label"],
         "text-font": THEMES.dark.fontStack,
         "text-size": AIRCRAFT_TEXT_SIZE,
-        "text-offset": textOffsetExpr(),
+        "text-offset": textOffsetExpr("aircraft"),
         "text-anchor": "top",
         // The three lines of the data block are one object, not three labels
         // that happen to be stacked: ragged centring and default leading would
@@ -478,16 +533,77 @@ async function initMap() {
         "text-allow-overlap": true,
       },
       paint: {
-        "text-color": aircraftTextColorExpr(THEMES.dark),
+        "text-color": textColorExpr("aircraft", THEMES.dark),
         "text-halo-color": THEMES.dark.bg,
-        "text-halo-width": 1.5,
+        "text-halo-width": 0.6,
         // A bare hex address is not an identity, so it is de-emphasised rather
         // than competing with real registrations for attention.
         "text-opacity": ["case", ["get", "hasIdentity"], 1, 0.45],
       },
     });
 
-    map.on("click", "aircraft", (e) => select(e.features[0].properties.address));
+    // Same breadcrumb language as "trail-dots", for the ARTAS overlay - kept
+    // as its own layer/source rather than merged into "trail-dots" because
+    // both are repopulated wholesale every frame (setData replaces the whole
+    // FeatureCollection) and are driven by two independent render paths
+    // (renderPlaybackFrame() and renderArtasFrame()); sharing one source
+    // would mean each overwrote the other's dots. Added here, before the
+    // returns themselves, so it sits *under* them exactly as the OGN
+    // trail-dots layer sits under "aircraft". Carries "source": "ARTAS" so it
+    // participates in the same Source filter as everything else - see
+    // FILTERED_LAYERS.
+    map.addSource("artas-trail-dots", emptySource());
+    map.addLayer({
+      id: "artas-trail-dots",
+      type: "circle",
+      source: "artas-trail-dots",
+      paint: {
+        "circle-radius": TRAIL_DOT_RADIUS_EXPR,
+        "circle-color": trailDotsColorExpr("artas", THEMES.dark),
+        "circle-opacity": TRAIL_DOT_OPACITY_EXPR,
+      },
+    });
+
+    // ARTAS is historical-only, so this source is drawn but never populated
+    // from /live - see setMode() and renderArtasFrame(). Not rotated by
+    // heading: these are fixed ATC return symbols, not directional silhouettes.
+    map.addSource("artas", emptySource());
+    map.addLayer({
+      id: "artas",
+      type: "symbol",
+      source: "artas",
+      layout: {
+        "icon-image": iconImageExpr("artas", THEMES.dark),
+        "icon-allow-overlap": true,
+        "icon-size": iconSizeExpr("artas", THEMES.dark),
+        "text-field": ["get", "label"],
+        "text-font": THEMES.dark.fontStack,
+        "text-size": AIRCRAFT_TEXT_SIZE,
+        "text-offset": textOffsetExpr("artas"),
+        "text-anchor": "top",
+        "text-justify": "left",
+        "text-line-height": 1.1,
+        "text-allow-overlap": true,
+      },
+      paint: {
+        "text-color": textColorExpr("artas", THEMES.dark),
+        "text-halo-color": THEMES.dark.bg,
+        "text-halo-width": 0.6,
+      },
+    });
+
+    // One outline layer per label-bearing source, drawn under it. It has to
+    // be a separate symbol layer rather than a paint property, because
+    // MapLibre's icon-text-fit only fits an icon to its *own* layer's text -
+    // so the box carries an invisible copy of the label to size itself
+    // against. Only ever visible under a "box" theme; see selectBoxVisibility.
+    registerSelectBoxIcon();
+    for (const layerId of SELECTABLE_LAYERS) {
+      addSelectBoxLayer(layerId, THEMES.dark);
+    }
+
+    map.on("click", "aircraft", (e) => select("aircraft", e.features[0].properties.address));
+    map.on("click", "artas", (e) => select("artas", e.features[0].properties.trackId));
     map.on("click", "receivers", (e) => {
       const p = e.features[0].properties;
       new maplibregl.Popup({ closeButton: false })
@@ -499,12 +615,12 @@ async function initMap() {
         )
         .addTo(map);
     });
-    for (const layer of ["aircraft", "receivers"]) {
+    for (const layer of ["aircraft", "artas", "receivers"]) {
       map.on("mouseenter", layer, () => (map.getCanvas().style.cursor = "pointer"));
       map.on("mouseleave", layer, () => (map.getCanvas().style.cursor = ""));
     }
     map.on("click", (e) => {
-      if (!map.queryRenderedFeatures(e.point, { layers: ["aircraft"] }).length) select(null);
+      if (!map.queryRenderedFeatures(e.point, { layers: SELECTABLE_LAYERS }).length) select();
     });
     wireLabelDrag();
     // text-offset is pixel-fixed, not geographic, so a leader line's endpoint
@@ -526,9 +642,6 @@ async function initMap() {
 
     refreshReceivers();
     setInterval(refreshReceivers, 60000);
-
-    loadAvailability();
-    setInterval(loadAvailability, 60000);
 
     startLive();
     requestAnimationFrame(tick);
@@ -686,15 +799,106 @@ async function loadAerodromes() {
 const airspaceColour = (theme) => theme.airspaceUniform
   ?? ["match", ["get", "kind"], ...Object.entries(theme.airspace).flat(), "#8b949e"];
 
-/** These five read `state.selected`/`state.theme` fresh on every call, so a
- *  layer built from them (at creation, on selection, or on a theme switch) is
- *  never a stale snapshot of whichever was current when the layer was made.
- *  An empty-string address never matches a real one, so this doubles as
- *  "nothing selected" without a separate branch. */
-const currentSelectionFilter = () =>
-  ["==", ["get", "address"], ["literal", state.selected ?? ""]];
-const aircraftIconImageExpr = () =>
-  ["concat", ["get", "icon"], ["case", currentSelectionFilter(), "-selected", ""]];
+/** The one registry every label-bearing layer is driven from: selection,
+ *  label dragging, leader lines, search and the details panel all loop over
+ *  this rather than branching on "is it OGN or is it ARTAS". Adding a third
+ *  feed later means adding an entry here, not another parallel code path -
+ *  which is exactly what the ARTAS overlay grew into before this.
+ *
+ *  Per entry:
+ *    idProp     - the feature property holding the unique id, and the
+ *                 "match" target textOffsetExpr() builds against
+ *    items()    - the rendered list to look a live item up in
+ *    labelText  - reuses the exact function that produces what's drawn, so
+ *                 updateLabelLeaders() measures the real label
+ *    iconImage  - base icon-image expression, before any -selected suffix
+ *    selectBox  - the companion layer drawing the selection outline
+ *    trailDots  - that layer's breadcrumb layer, recoloured with selection
+ *    search     - fields matched by the search box, plus how to title a hit
+ *    details    - which panel renderer describes it
+ *
+ *  "artas-select-box"/"aircraft-select-box" appear as entries too so their
+ *  text-offset tracks a dragged label; they are not draggable themselves
+ *  (mousedown is only wired for layers rendering visible text).
+ *
+ *  Declared before the expression builders below, which resolve idProp and
+ *  iconImage through it. */
+const LABEL_LAYERS = {
+  aircraft: {
+    idProp: "address",
+    draggable: true,
+    items: () => state.rendered ?? [],
+    labelText: (a) => labelFor(a),
+    iconImage: ["get", "icon"],
+    selectBox: "aircraft-select-box",
+    trailDots: "trail-dots",
+    search: {
+      fields: (a) => [a.address, a.registration, a.cn],
+      title: (a) => a.registration || a.cn || "Unidentified",
+      sub: (a) => a.address,
+    },
+    details: (a) => showDetails(a),
+    leaderProps: (a) => ({ type: a.type ?? 0, source: a.source ?? "Other" }),
+  },
+  artas: {
+    idProp: "trackId",
+    draggable: true,
+    items: () => state.artasRendered ?? [],
+    labelText: (a) => artasLabelFor(a),
+    iconImage: ["concat", "artas-", ["get", "icon"]],
+    selectBox: "artas-select-box",
+    trailDots: "artas-trail-dots",
+    search: {
+      fields: (a) => [a.ac_id, a.flight_identifier, a.callsign, String(a.track_number ?? "")],
+      title: (a) => a.ac_id || a.flight_identifier || `Track ${a.track_number}`,
+      sub: (a) => `ARTAS · TN${a.track_number}`,
+    },
+    details: (a) => showArtasDetails(a),
+    leaderProps: () => ({ source: "ARTAS" }),
+  },
+  "aircraft-select-box": {
+    idProp: "address", draggable: false, items: () => state.rendered ?? [],
+    labelText: (a) => labelFor(a), offsetLayer: "aircraft",
+  },
+  "artas-select-box": {
+    idProp: "trackId", draggable: false, items: () => state.artasRendered ?? [],
+    labelText: (a) => artasLabelFor(a), offsetLayer: "artas",
+  },
+};
+
+/** The label-bearing layers proper - the two that actually draw a return and
+ *  its data block, excluding the select-box companions. */
+const SELECTABLE_LAYERS = ["aircraft", "artas"];
+
+/** Every builder below reads `state.selected`/`state.theme` fresh on each
+ *  call, so a layer built from one (at creation, on selection, or on a theme
+ *  switch) is never a stale snapshot of whichever was current when the layer
+ *  was made.
+ *
+ *  All of them are keyed by layer id and resolved through LABEL_LAYERS rather
+ *  than being written once per feed: an ARTAS return and an OGN aircraft are
+ *  the same kind of thing to a reader, and how a selection *looks* is a
+ *  property of the map style (theme.selectionStyle), never of which feed the
+ *  position came from. Matching an empty string - no feature's id is "" -
+ *  doubles as "nothing selected" without a separate branch. */
+const selectedIdOn = (layerId) =>
+  state.selected?.layerId === layerId ? state.selected.id : null;
+
+const selectionFilter = (layerId) => [
+  "==",
+  ["get", LABEL_LAYERS[layerId].idProp],
+  ["literal", selectedIdOn(layerId) ?? ""],
+];
+
+/** Only the "recolour" styles swap in the `-selected` tint; under "box" the
+ *  icon keeps its own colour and an outline round the data block carries the
+ *  selection instead (see selectBoxVisibility). */
+const iconImageExpr = (layerId, theme) => {
+  const base = LABEL_LAYERS[layerId].iconImage;
+  return theme.selectionStyle === "recolour"
+    ? ["concat", base, ["case", selectionFilter(layerId), "-selected", ""]]
+    : base;
+};
 
 // The radar theme's aircraft/receiver glyphs (drawHollowCircle, drawSquare)
 // are both drawn at the same 34u-wide footprint, so one pair of icon-size
@@ -711,37 +915,38 @@ const SMALL_MARKER_SIZE_EXPR = ["interpolate", ["linear"], ["zoom"], 6, 0.12, 11
 // be used" at setLayoutProperty time - caught the hard way). interpolate has
 // to be the outermost expression instead, with the case split moved down into
 // each stop's own output.
-const aircraftIconSizeExpr = (theme) => theme.aircraftIconKind === "hollow-circle"
-  ? ["interpolate", ["linear"], ["zoom"],
-      6, ["case", currentSelectionFilter(), 0.16, 0.12],
-      11, ["case", currentSelectionFilter(), 0.33, 0.24]]
-  : ["case", currentSelectionFilter(), 0.68, 0.5];
+//
+// ARTAS returns are always drawn at the small-marker size: they are fixed ATC
+// symbols, so unlike the OGN silhouettes there is no larger artwork to scale
+// up to. The OGN layer follows its theme's own icon kind.
+const iconSizeExpr = (layerId, theme) =>
+  layerId !== "aircraft" || theme.aircraftIconKind === "hollow-circle"
+    ? ["interpolate", ["linear"], ["zoom"],
+        6, ["case", selectionFilter(layerId), 0.16, 0.12],
+        11, ["case", selectionFilter(layerId), 0.33, 0.24]]
+    : ["case", selectionFilter(layerId), 0.68, 0.5];
 const receiverIconSizeExpr = (theme) =>
   theme.receiverIconKind === "square" ? SMALL_MARKER_SIZE_EXPR : 0.5;
 
-const aircraftTextColorExpr = (theme) =>
-  ["case", currentSelectionFilter(), theme.selected, theme.aircraft];
-const trailDotsColorExpr = (theme) =>
-  ["case", currentSelectionFilter(), theme.selected, theme.trail];
+// Falls back to theme.aircraft where a theme has no separate text colour (the
+// dark theme never named one - a single colour drives both there).
+const textColorExpr = (layerId, theme) => {
+  const base = theme.aircraftText ?? theme.aircraft;
+  return theme.selectionStyle === "recolour"
+    ? ["case", selectionFilter(layerId), theme.selected, base]
+    : base;
+};
+const trailDotsColorExpr = (layerId, theme) =>
+  theme.selectionStyle === "recolour"
+    ? ["case", selectionFilter(layerId), theme.selected, theme.trail]
+    : theme.trail;
 
-/** Built as a "match" on address rather than reading an offset out of each
- *  feature's own properties: GeoJSON sources go through the same tiling
- *  MapLibre uses for real vector tiles, which - like the vector tile spec
- *  itself - only preserves scalar (string/number/boolean) property values;
- *  an array-valued property silently comes back as its string representation
- *  (confirmed directly: reading it back gave the string "[0,1.2]", not an
- *  array), which text-offset then can't use. Embedding each offset as a
- *  ["literal", ...] branch here instead keeps it inside the style expression
- *  itself, which never goes through that pipeline. Rebuilt and reapplied via
- *  setLayoutProperty whenever a drag moves a label (see wireLabelDrag) - the
- *  same pattern the selection-expression builders above already use for
- *  state that changes after the layer is created. */
-function textOffsetExpr() {
-  if (state.labelOffsets.size === 0) return ["literal", DEFAULT_LABEL_OFFSET];
-  const branches = [];
-  for (const [address, offset] of state.labelOffsets) branches.push(address, ["literal", offset]);
-  return ["match", ["get", "address"], ...branches, ["literal", DEFAULT_LABEL_OFFSET]];
-}
+/** The outline round a selected data block is only ever drawn under a "box"
+ *  theme; under "recolour" the tint carries the selection and a box on top of
+ *  it would be saying the same thing twice. */
+const selectBoxVisibility = (theme) =>
+  theme.selectionStyle === "box" ? "visible" : "none";
+
 
 /** A same-size canvas, drawn by the given callback. Every icon in the app -
  *  fetched-and-tinted or hand-drawn - is built through this one path, so a
@@ -831,6 +1036,104 @@ function registerReceiverIcons(theme) {
     : (colour) => stationIcon(colour, theme.bg);
   setImage("receiver-online", draw(theme.receiverOnline));
   setImage("receiver-offline", draw(theme.receiverOffline));
+}
+
+/** Registers the three ARTAS return symbols.
+ *
+ * Unlike registerAircraftIcons(), these are always the real SVGs regardless
+ * of theme - they exist specifically to reproduce a fixed ATC symbol set, so
+ * substituting a generic dot for them under the radar theme would defeat the
+ * point. A failed fetch falls back to a hollow circle and says so, the same
+ * "visible fallback, never silent" rule the aircraft icons follow.
+ */
+async function registerArtasIcons(theme) {
+  // Two tints, like registerAircraftIcons(): under a "recolour" theme a
+  // selected return swaps to the -selected variant, so both have to exist
+  // whichever theme is active when this runs.
+  for (const [name, url] of Object.entries(ARTAS_ICON_SOURCES)) {
+    try {
+      const svg = await fetchSvg(url);
+      for (const [suffix, colour] of iconTints(theme)) {
+        setImage(`artas-${name}${suffix}`, await rasterise(svg, colour));
+      }
+    } catch (e) {
+      console.warn(`ARTAS icon "${name}" failed to load`, e);
+      showError(`ARTAS icon "${name}" failed to load; using a placeholder marker.`);
+      for (const [suffix, colour] of iconTints(theme)) {
+        if (!map.hasImage(`artas-${name}${suffix}`)) {
+          setImage(`artas-${name}${suffix}`, hollowCircleIcon(colour));
+        }
+      }
+    }
+  }
+}
+
+// The selection outline is deliberately a single CSS pixel - the thinnest a
+// line can be drawn - because at anything heavier it reads as a chunky
+// highlight rather than the fine cursor box an ATC display draws. Kept at
+// pixelRatio 1 with an integer stroke: a 1px line rasterised at 2x and scaled
+// back down lands between device pixels and greys out into a 2px smear, which
+// is exactly what made earlier attempts look thick.
+const SELECT_BOX_SIZE = 32;
+const SELECT_BOX_BORDER = 1;
+
+function drawSelectBoxIcon(ctx, size) {
+  ctx.strokeStyle = "#ffffff";
+  ctx.lineWidth = SELECT_BOX_BORDER;
+  // Half-pixel offset so a 1px stroke lands *on* a pixel row rather than
+  // straddling two and being drawn as two half-intensity ones.
+  const half = SELECT_BOX_BORDER / 2;
+  ctx.strokeRect(half, half, size - SELECT_BOX_BORDER, size - SELECT_BOX_BORDER);
+}
+
+/** The outline drawn around a selected data block (see addSelectBoxLayer).
+ *  Registered as a nine-slice image - `content` marks the stretchable
+ *  interior and `stretchX`/`stretchY` say which of it can grow - so
+ *  icon-text-fit can resize it to fit any label without smearing the border
+ *  out of proportion. One shared image for every layer; always white, so it
+ *  is independent of theme. */
+function registerSelectBoxIcon() {
+  const inset = SELECT_BOX_BORDER + 1;
+  const far = SELECT_BOX_SIZE - inset;
+  const imageData = imageDataOf(makeIconCanvas(drawSelectBoxIcon, SELECT_BOX_SIZE));
+  map.addImage("select-box", imageData, {
+    content: [inset, inset, far, far],
+    stretchX: [[inset, far]],
+    stretchY: [[inset, far]],
+    pixelRatio: 1,
+  });
+}
+
+/** Adds the outline layer that shows `layerId`'s current selection, directly
+ *  beneath the layer it belongs to so the real icon and text draw over it.
+ *  Identical for every label-bearing layer - the whole point of the
+ *  LABEL_LAYERS registry - so OGN and ARTAS can never drift apart again. */
+function addSelectBoxLayer(layerId, theme) {
+  const config = LABEL_LAYERS[layerId];
+  map.addLayer({
+    id: config.selectBox,
+    type: "symbol",
+    source: layerId,
+    filter: selectionFilter(layerId),
+    layout: {
+      visibility: selectBoxVisibility(theme),
+      "icon-image": "select-box",
+      "icon-text-fit": "both",
+      "icon-text-fit-padding": [3, 6, 3, 6],
+      "icon-allow-overlap": true,
+      // An invisible copy of the label, purely so icon-text-fit has something
+      // this layer owns to size the box against.
+      "text-field": ["get", "label"],
+      "text-font": theme.fontStack,
+      "text-size": AIRCRAFT_TEXT_SIZE,
+      "text-offset": textOffsetExpr(layerId),
+      "text-anchor": "top",
+      "text-justify": "left",
+      "text-line-height": 1.1,
+      "text-allow-overlap": true,
+    },
+    paint: { "text-opacity": 0 },
+  }, layerId);
 }
 
 /** Rasterise an SVG at a fixed size, substituting its currentColor fill.
@@ -984,20 +1287,15 @@ async function loadAvailability() {
     return; // Non-fatal: pickers just stay unconstrained if this fails.
   }
   if (!data.earliest || !data.latest) return; // nothing captured yet
-  state.availability = { earliestMs: Date.parse(data.earliest), latestMs: Date.parse(data.latest) };
-  applyAvailabilityToPickers();
-}
-
-function applyAvailabilityToPickers() {
-  const a = state.availability;
-  if (!a) return;
-  const iso = (ms) => new Date(ms).toISOString().slice(0, 16);
-  for (const id of ["from", "to"]) {
-    $(id).min = iso(a.earliestMs);
-    $(id).max = iso(a.latestMs);
-  }
-  const fmt = (ms) => new Date(ms).toISOString().replace("T", " ").slice(0, 16) + "Z";
-  $("availability-hint").textContent = `data: ${fmt(a.earliestMs)} – ${fmt(a.latestMs)}`;
+  state.availability = {
+    earliestMs: Date.parse(data.earliest),
+    latestMs: Date.parse(data.latest),
+    // Set of "YYYY-MM-DD" that actually hold positions. Capture has real
+    // holes inside its own span, so the bounds alone would still offer empty
+    // dates - see the /availability docstring.
+    days: new Set(data.days ?? []),
+  };
+  for (const picker of datePickers) picker.refreshAvailability();
 }
 
 async function refreshReceivers() {
@@ -1044,7 +1342,7 @@ async function pollLive() {
       setStatus(
         health.ingest_stalled
           ? `ingest stalled (${health.data_age_seconds}s)`
-          : `${live.count} aircraft · live`,
+          : `${live.count} aircraft`,
         health.ingest_stalled ? "stalled" : ""
       );
       const aircraft = live.aircraft.map(toStateFromLive);
@@ -1234,9 +1532,31 @@ function setTrackNote(text) {
 
 /* -------------------------------------------------------------- playback -- */
 
+/** Parses a track list from a /playback or /artas/playback response into the
+ *  {times, points} shape positionAt()/artasPositionAt() binary-search over. */
+function parseTracks(data) {
+  return data.tracks.map((t) => {
+    const times = t.points.map((p) => Date.parse(p.t));
+    return { ...t, times, points: t.points };
+  }).filter((t) => t.times.length > 0);
+}
+
+/** Loads both OGN and ARTAS for the same range in one action, but as two
+ *  independent requests (Promise.allSettled, not all): ARTAS is a manually
+ *  imported, often-absent overlay, and OGN succeeding must never mask ARTAS
+ *  failing silently, or vice versa - each gets its own line in the status/
+ *  error text so a reader can tell "no ARTAS for this window" from "OGN is
+ *  down" from "both fine".
+ */
 async function loadPlayback() {
   const from = $("from").value, to = $("to").value;
   if (!from || !to) return showError("Pick both a start and an end time.");
+  // The picker only ever offers days capture actually recorded (see
+  // createDatePicker), so the one thing still worth checking here is the
+  // ordering - which no per-field constraint can express.
+  if (Date.parse(`${from}Z`) >= Date.parse(`${to}Z`)) {
+    return showError("The start time must be before the end time.");
+  }
 
   $("load").disabled = true;
   $("load-progress").removeAttribute("hidden");
@@ -1250,49 +1570,68 @@ async function loadPlayback() {
   };
   tick();
   const ticker = setInterval(tick, 500);
-  try {
-    // datetime-local has no timezone; the API treats a naive timestamp as UTC,
-    // and the pickers are populated in UTC to match.
-    const data = await apiWithProgress(
-      `/playback?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`,
-      (bytes) => { bytesReceived = bytes; },
-    );
 
-    const tracks = data.tracks.map((t) => {
-      const times = t.points.map((p) => Date.parse(p.t));
-      return { ...t, times, points: t.points };
-    }).filter((t) => t.times.length > 0);
+  // The picker's value carries no timezone; the API treats a naive timestamp
+  // as UTC, and the pickers are populated in UTC to match.
+  const qs = `from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`;
+  const [ognResult, artasResult] = await Promise.allSettled([
+    apiWithProgress(`/playback?${qs}`, (bytes) => { bytesReceived = bytes; }),
+    api(`/artas/playback?${qs}`),
+  ]);
 
+  clearInterval(ticker);
+  $("load-progress").setAttribute("hidden", "");
+  $("load").disabled = false;
+
+  const messages = [];
+  const fitPoints = [];
+
+  if (ognResult.status === "fulfilled") {
+    const data = ognResult.value;
+    const tracks = parseTracks(data);
     state.playback = {
-      tracks,
-      startMs: Date.parse(data.from),
-      endMs: Date.parse(data.to),
+      tracks, startMs: Date.parse(data.from), endMs: Date.parse(data.to),
       resolution: data.resolution_seconds,
     };
-    state.clock = state.playback.startMs;
-    state.playing = false;
-    updatePlayButton();
-
-    $("playback-summary").textContent =
-      `${tracks.length} tracks · ${data.points.toLocaleString()} points · ${data.resolution_seconds}s`;
-    setStatus(`${tracks.length} tracks loaded`);
-    if (data.truncated) {
-      showError("Response was truncated — narrow the range or the area to see everything.");
-    } else {
-      clearError();
-    }
-
-    state.fitted = false;
-    maybeFit(tracks.flatMap((t) => t.points.map((p) => ({ latitude: p.lat, longitude: p.lon }))));
-    renderPlaybackFrame();
-  } catch (e) {
-    showError(`Could not load playback: ${e.message}`);
-    setStatus("load failed", "error");
-  } finally {
-    clearInterval(ticker);
-    $("load-progress").setAttribute("hidden", "");
-    $("load").disabled = false;
+    messages.push(`OGN: ${tracks.length} track(s)`);
+    if (data.truncated) messages.push("OGN truncated — narrow the range or area");
+    for (const t of tracks) for (const p of t.points) fitPoints.push({ latitude: p.lat, longitude: p.lon });
+  } else {
+    // A valid empty range, not null: tick()/renderPlaybackFrame() key off
+    // state.playback existing, and the clock still has to run even if OGN
+    // itself is unavailable for this window (e.g. only ARTAS was requested).
+    state.playback = { tracks: [], startMs: Date.parse(`${from}Z`), endMs: Date.parse(`${to}Z`), resolution: 0 };
+    messages.push(`OGN failed: ${ognResult.reason.message}`);
   }
+
+  if (artasResult.status === "fulfilled") {
+    const data = artasResult.value;
+    const tracks = parseTracks(data);
+    state.artas = { tracks, startMs: Date.parse(data.from), endMs: Date.parse(data.to) };
+    messages.push(tracks.length ? `ARTAS: ${tracks.length} track(s)` : "ARTAS: no data for this range");
+    if (data.truncated) messages.push("ARTAS truncated");
+    for (const t of tracks) for (const p of t.points) fitPoints.push({ latitude: p.lat, longitude: p.lon });
+  } else {
+    state.artas = null;
+    messages.push(`ARTAS failed: ${artasResult.reason.message}`);
+  }
+
+  state.clock = state.playback.startMs;
+  state.playing = false;
+  updatePlayButton();
+
+  const flagged = messages.filter((m) => /failed|truncated/.test(m));
+  setStatus(messages.join(" · "), flagged.length ? "error" : "");
+  if (flagged.length) {
+    showError(flagged.join(" · "));
+  } else {
+    clearError();
+  }
+
+  state.fitted = false;
+  maybeFit(fitPoints);
+  renderPlaybackFrame();
+  renderArtasFrame();
 }
 
 /** Position of one track at time `t`, interpolated between bracketing fixes. */
@@ -1323,6 +1662,38 @@ function positionAt(track, t) {
 }
 
 const lerp = (a, b, f) => (a == null || b == null ? (a ?? b) : a + (b - a) * f);
+
+/** Same binary-search-and-interpolate shape as positionAt(), for ARTAS's own
+ *  field set. track_type/mode_a/coasting are categorical, not numbers, so
+ *  they're carried from the bracketing fix rather than interpolated. */
+function artasPositionAt(track, t) {
+  const { times, points } = track;
+  if (t < times[0] || t > times[times.length - 1]) return null;
+
+  let lo = 0, hi = times.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (times[mid] <= t) lo = mid; else hi = mid - 1;
+  }
+  const a = points[lo];
+  if (lo === times.length - 1) return a;
+
+  const b = points[lo + 1];
+  const span = times[lo + 1] - times[lo];
+  const f = span > 0 ? (t - times[lo]) / span : 0;
+  return {
+    lat: lerp(a.lat, b.lat, f),
+    lon: lerp(a.lon, b.lon, f),
+    mode_c: lerp(a.mode_c, b.mode_c, f),
+    calculated_height: lerp(a.calculated_height, b.calculated_height, f),
+    selected_flight_level: lerp(a.selected_flight_level, b.selected_flight_level, f),
+    ground_speed_kt: lerp(a.ground_speed_kt, b.ground_speed_kt, f),
+    calculated_ground_speed_kt: lerp(a.calculated_ground_speed_kt, b.calculated_ground_speed_kt, f),
+    mode_a: a.mode_a,
+    track_type: a.track_type,
+    coasting: a.coasting,
+  };
+}
 
 /** Headings wrap at 360; a naive lerp from 350 to 10 spins the long way round. */
 function lerpAngle(a, b, f) {
@@ -1371,7 +1742,7 @@ function renderPlaybackFrame() {
 
     // An address can hold several flights in one range, but only the flight
     // that spans the clock has a position, so this picks the right one.
-    if (track.address === state.selected) {
+    if (track.address === selectedIdOn("aircraft")) {
       selectedCoords = [];
       for (let i = 0; i < track.times.length && track.times[i] <= state.clock; i++) {
         selectedCoords.push([track.points[i].lon, track.points[i].lat]);
@@ -1410,6 +1781,129 @@ function renderPlaybackFrame() {
   $("clock").textContent = new Date(state.clock).toISOString().replace("T", " ").slice(0, 19) + "Z";
 }
 
+/** Sibling to renderPlaybackFrame(), for the independently-loaded ARTAS
+ *  overlay. Never called from live mode - state.artas is only ever populated
+ *  by loadPlayback(), and cleared on the switch to live (see setMode()). */
+/** Builds one rendered item from a track's interpolated position `at`
+ *  (either the held/quantised one for the map, or the smooth one for the
+ *  details panel - see renderArtasFrame()). Pulled out so both call sites
+ *  build the exact same shape rather than drifting apart. */
+function artasItemAt(track, at) {
+  return {
+    // Matches the API's own grouping key - see the comment on
+    // ARTAS_PLAYBACK_SQL in queries.py.
+    trackId: String(track.track_number),
+    lat: at.lat, lon: at.lon,
+    mode_a: at.mode_a, mode_c: at.mode_c, calculated_height: at.calculated_height,
+    selected_flight_level: at.selected_flight_level,
+    ground_speed_kt: at.ground_speed_kt, calculated_ground_speed_kt: at.calculated_ground_speed_kt,
+    track_type: at.track_type, coasting: at.coasting,
+    ac_id: track.ac_id, flight_identifier: track.flight_identifier, callsign: track.callsign,
+    track_number: track.track_number, flight_guid: track.flight_guid,
+  };
+}
+
+function renderArtasFrame() {
+  const artas = state.artas;
+  if (!artas || !artas.tracks.length) {
+    map.getSource("artas")?.setData({ type: "FeatureCollection", features: [] });
+    map.getSource("artas-trail-dots")?.setData({ type: "FeatureCollection", features: [] });
+    state.artasRendered = [];
+    updateFilterCounts();
+    return;
+  }
+
+  // Real radar contacts hold position between sweeps rather than gliding
+  // smoothly between them - quantising the query time to a fixed cadence
+  // reproduces that. artasPositionAt(track, heldClock) only actually returns
+  // a different position once heldClock itself crosses to the next
+  // ARTAS_REFRESH_MS boundary, not every frame, so the on-map return and its
+  // data block hold still and then jump, the way a real scope does.
+  const heldClock = Math.floor(state.clock / ARTAS_REFRESH_MS) * ARTAS_REFRESH_MS;
+
+  const rendered = [];
+  const trailFeatures = [];
+  let selectedCoords = null;
+  const showTrails = $("show-trails").checked;
+  for (const track of artas.tracks) {
+    const at = artasPositionAt(track, heldClock);
+    if (!at) continue;
+    rendered.push(artasItemAt(track, at));
+
+    // Same breadcrumb rule as OGN playback (playbackDots()) - it's generic
+    // over track.times/track.points[i].{lon,lat}, so it works unchanged here.
+    if (showTrails) {
+      const dots = playbackDots(track, state.clock);
+      for (let i = 0; i < dots.length; i++) {
+        trailFeatures.push({
+          type: "Feature",
+          geometry: { type: "Point", coordinates: dots[i] },
+          properties: { age: dots.length - i, source: "ARTAS" },
+        });
+      }
+    }
+
+    // The selected track's flown-so-far path, same idea as renderPlaybackFrame()'s
+    // selectedCoords for OGN - reuses the shared "track"/"track-casing" layers,
+    // which is why this has to run after renderPlaybackFrame() each frame (see
+    // tick()/loadPlayback()/the scrub handler): otherwise OGN's own
+    // unconditional drawTrack(null) call there would immediately erase it.
+    if (String(track.track_number) === selectedIdOn("artas")) {
+      selectedCoords = [];
+      for (let i = 0; i < track.times.length && track.times[i] <= heldClock; i++) {
+        selectedCoords.push([track.points[i].lon, track.points[i].lat]);
+      }
+      selectedCoords.push([at.lon, at.lat]);
+    }
+  }
+
+  map.getSource("artas")?.setData({
+    type: "FeatureCollection",
+    features: rendered.map((a) => ({
+      type: "Feature",
+      geometry: { type: "Point", coordinates: [a.lon, a.lat] },
+      properties: {
+        trackId: a.trackId,
+        icon: artasIconFor(a.track_type),
+        label: artasLabelFor(a),
+        source: "ARTAS",
+      },
+    })),
+  });
+  map.getSource("artas-trail-dots")?.setData({ type: "FeatureCollection", features: trailFeatures });
+
+  state.artasRendered = rendered;
+  updateFilterCounts();
+
+  const selectedId = selectedIdOn("artas");
+  if (selectedId) {
+    drawTrack(selectedCoords, { source: "ARTAS" });
+    // Unlike the map return above, the details panel updates every frame
+    // regardless of the radar's own refresh cadence - it's a live readout
+    // panel, not the scope itself, so it keeps the smooth per-frame value.
+    const track = artas.tracks.find((t) => String(t.track_number) === selectedId);
+    const smooth = track && artasPositionAt(track, state.clock);
+    const chosen = rendered.find((a) => a.trackId === selectedId);
+    if (chosen) LABEL_LAYERS.artas.details(smooth ? artasItemAt(track, smooth) : chosen);
+  }
+}
+
+/** Three-line data block for an ARTAS return: identity, altitude, ground
+ *  speed - nothing else, matching the ATC data-block convention this exists
+ *  to reproduce. Altitude prefers calculated_height (the tracker's fused
+ *  estimate) over the raw measured mode_c - see the migration comment on
+ *  both columns. Squawk and Selected Flight Level are shown in the details
+ *  panel instead (see showArtasDetails()/setSflRow()), not on the map label. */
+function artasLabelFor(a) {
+  const identity = a.ac_id || a.flight_identifier
+    || (a.track_number != null ? `TN${a.track_number}` : NO_VALUE);
+  const fl = a.calculated_height ?? a.mode_c;
+  const altitude = fl == null ? NO_VALUE : `FL${String(Math.round(fl)).padStart(2, "0")}`;
+  const speed = a.calculated_ground_speed_kt ?? a.ground_speed_kt;
+  const speedText = speed == null ? NO_VALUE : `G${Math.round(speed)}`;
+  return [identity, altitude, speedText].join("\n");
+}
+
 /** Drives playback. Advancing by real elapsed time × speed keeps the animation
  *  honest on a slow frame instead of drifting. */
 function tick(now) {
@@ -1422,6 +1916,7 @@ function tick(now) {
       updatePlayButton();
     }
     renderPlaybackFrame();
+    renderArtasFrame();
   }
   state.lastFrame = now;
   requestAnimationFrame(tick);
@@ -1435,37 +1930,73 @@ function tick(now) {
 // out at 0xFFFFFF, nowhere near float precision limits.
 const addressId = (address) => parseInt(address, 16);
 
-/** Right-click-drag on an aircraft (its icon or its label - one symbol layer,
- *  so either grabs it) moves just the label, independent of the icon beneath
- *  it - for pulling a label clear of a neighbour in crowded traffic. Updates
- *  state.labelOffsets and reapplies textOffsetExpr() to the layer at most
- *  once per animation frame, rather than on every raw mousemove. */
+/** Built as a "match" on the layer's id property rather than reading an
+ *  offset out of each feature's own properties: GeoJSON sources go through
+ *  the same tiling MapLibre uses for real vector tiles, which - like the
+ *  vector tile spec itself - only preserves scalar (string/number/boolean)
+ *  property values; an array-valued property silently comes back as its
+ *  string representation (confirmed directly: reading it back gave the
+ *  string "[0,1.2]", not an array), which text-offset then can't use.
+ *  Embedding each offset as a ["literal", ...] branch here instead keeps it
+ *  inside the style expression itself, which never goes through that
+ *  pipeline. Rebuilt and reapplied via setLayoutProperty whenever a drag
+ *  moves a label (see wireLabelDrag) - the same pattern the selection-
+ *  expression builders elsewhere already use for state that changes after
+ *  the layer is created. state.labelOffsets is keyed "layerId:id" - offsets
+ *  for every layer share one map, so this picks out just this layer's own. */
+function textOffsetExpr(layerId) {
+  const idProp = LABEL_LAYERS[layerId].idProp;
+  const branches = [];
+  for (const [key, offset] of state.labelOffsets) {
+    const sep = key.indexOf(":");
+    if (key.slice(0, sep) !== layerId) continue;
+    branches.push(key.slice(sep + 1), ["literal", offset]);
+  }
+  if (!branches.length) return ["literal", DEFAULT_LABEL_OFFSET];
+  return ["match", ["get", idProp], ...branches, ["literal", DEFAULT_LABEL_OFFSET]];
+}
+
+/** Right-click-drag on a label-bearing layer (its icon or its label - one
+ *  symbol layer, so either grabs it) moves just the label, independent of
+ *  the icon beneath it - for pulling a label clear of a neighbour in crowded
+ *  traffic. Wires every draggable entry in LABEL_LAYERS identically, so a
+ *  new label layer only has to be added there to get this for free. Updates
+ *  state.labelOffsets and reapplies textOffsetExpr() at most once per
+ *  animation frame, rather than on every raw mousemove. */
 function wireLabelDrag() {
-  let drag = null; // { address, startPx: [x, y], startOffset: [dx, dy] }
+  let drag = null; // { key, startPx: [x, y], startOffset: [dx, dy] }
   let pending = false;
 
-  map.on("mousedown", "aircraft", (e) => {
-    if (e.originalEvent.button !== 2) return; // right button only - left is select/pan
-    const address = e.features[0].properties.address;
-    drag = {
-      address,
-      startPx: [e.point.x, e.point.y],
-      startOffset: state.labelOffsets.get(address) ?? DEFAULT_LABEL_OFFSET,
-    };
-    map.getCanvas().style.cursor = "grabbing";
-  });
+  for (const [layerId, config] of Object.entries(LABEL_LAYERS)) {
+    if (!config.draggable) continue;
+    map.on("mousedown", layerId, (e) => {
+      if (e.originalEvent.button !== 2) return; // right button only - left is select/pan
+      const key = `${layerId}:${e.features[0].properties[config.idProp]}`;
+      drag = {
+        key,
+        startPx: [e.point.x, e.point.y],
+        startOffset: state.labelOffsets.get(key) ?? DEFAULT_LABEL_OFFSET,
+      };
+      map.getCanvas().style.cursor = "grabbing";
+    });
+  }
 
   map.on("mousemove", (e) => {
     if (!drag) return;
-    state.labelOffsets.set(drag.address, [
+    state.labelOffsets.set(drag.key, [
       drag.startOffset[0] + (e.point.x - drag.startPx[0]) / AIRCRAFT_TEXT_SIZE,
       drag.startOffset[1] + (e.point.y - drag.startPx[1]) / AIRCRAFT_TEXT_SIZE,
     ]);
     if (!pending) {
       pending = true;
+      // Capture the layer id now, not read it from `drag` when the frame
+      // actually runs - mouseup (and so endDrag(), which nulls `drag`) can
+      // fire before the next animation frame on a fast drag, which turned
+      // this into a crash (drag.key on null) that silently ate the frame.
+      const layerId = drag.key.slice(0, drag.key.indexOf(":"));
       requestAnimationFrame(() => {
         pending = false;
-        map.setLayoutProperty("aircraft", "text-offset", textOffsetExpr());
+        applyLabelOffset(layerId);
         updateLabelLeaders();
       });
     }
@@ -1480,40 +2011,107 @@ function wireLabelDrag() {
   map.on("mouseout", endDrag); // pointer left the map entirely while still down
 }
 
-/** The line connecting a dragged label back to its aircraft. Its endpoint
- *  can't be a fixed lng/lat computed once at drag time: text-offset places a
- *  label a fixed number of *pixels* from its icon regardless of zoom, so the
- *  geographic point that currently sits there shifts every time the aircraft
+/** Applies textOffsetExpr(layerId) to that layer, plus any other layer whose
+ *  offsets are meant to track it (see "offsetLayer" in LABEL_LAYERS - the
+ *  ARTAS select-box has to move with a dragged ARTAS label, since it isn't
+ *  draggable on its own). */
+function applyLabelOffset(layerId) {
+  map.setLayoutProperty(layerId, "text-offset", textOffsetExpr(layerId));
+  for (const [otherId, config] of Object.entries(LABEL_LAYERS)) {
+    if (config.offsetLayer === layerId) map.setLayoutProperty(otherId, "text-offset", textOffsetExpr(layerId));
+  }
+}
+
+/** Roughly estimates a label's on-screen footprint from its text, so
+ *  updateLabelLeaders() can end the leader at whichever corner of the box is
+ *  actually closest to the icon rather than at the box's anchor point -
+ *  which, for a wide label anchored top-*center*, can sit well inside the
+ *  box and make the line appear to cut through the text. Not pixel-exact
+ *  (there's no way to read MapLibre's own glyph layout back out), but close
+ *  enough that the line visibly lands on an edge instead of through it. */
+function measureLabelBox(text) {
+  const lines = text.split("\n");
+  const widestLine = lines.reduce((w, l) => Math.max(w, l.length), 0);
+  return {
+    width: widestLine * AIRCRAFT_TEXT_SIZE * 0.62,
+    height: lines.length * AIRCRAFT_TEXT_SIZE * 1.1,
+  };
+}
+
+/** The line connecting a dragged label back to its icon. Its endpoint can't
+ *  be a fixed lng/lat computed once at drag time: text-offset places a label
+ *  a fixed number of *pixels* from its icon regardless of zoom, so the
+ *  geographic point that currently sits there shifts every time the icon
  *  moves or the view pans/zooms - this recomputes it from the icon's current
  *  projected position each time it's called (on every drag frame, every
- *  aircraft re-render, and every map "move"; see the three call sites). */
+ *  re-render, and every map "move"). Runs over every LABEL_LAYERS entry that
+ *  actually has an offset, so OGN and ARTAS share this one pass rather than
+ *  needing their own copies. */
 function updateLabelLeaders() {
   const features = [];
-  if (state.labelOffsets.size > 0 && state.rendered) {
-    for (const [address, offset] of state.labelOffsets) {
-      const a = state.rendered.find((r) => r.address === address);
-      if (!a) continue;
-      const iconPx = map.project([a.lon, a.lat]);
-      const labelLngLat = map.unproject([
-        iconPx.x + offset[0] * AIRCRAFT_TEXT_SIZE,
-        iconPx.y + offset[1] * AIRCRAFT_TEXT_SIZE,
-      ]);
-      features.push({
-        type: "Feature",
-        geometry: { type: "LineString", coordinates: [[a.lon, a.lat], [labelLngLat.lng, labelLngLat.lat]] },
-        // type/source so applyFilters()'s expression can hide this along with
-        // the label it points to - otherwise filtering out an aircraft would
-        // leave its leader line dangling with nothing at the other end.
-        properties: { type: a.type ?? 0, source: a.source ?? "Other" },
-      });
-    }
+  for (const [key, offset] of state.labelOffsets) {
+    const sep = key.indexOf(":");
+    const layerId = key.slice(0, sep);
+    const id = key.slice(sep + 1);
+    const config = LABEL_LAYERS[layerId];
+    if (!config) continue;
+    const item = config.items().find((r) => String(r[config.idProp]) === id);
+    if (!item) continue;
+
+    const iconPx = map.project([item.lon, item.lat]);
+    // text-anchor "top" centres the box horizontally on the anchor and grows
+    // it downward, so this is where its edges actually land.
+    const anchorPx = {
+      x: iconPx.x + offset[0] * AIRCRAFT_TEXT_SIZE,
+      y: iconPx.y + offset[1] * AIRCRAFT_TEXT_SIZE,
+    };
+    const box = measureLabelBox(config.labelText(item));
+    const x0 = anchorPx.x - box.width / 2, x1 = anchorPx.x + box.width / 2;
+    const y0 = anchorPx.y, y1 = anchorPx.y + box.height;
+
+    // The closest point on the label's rectangle to the icon, found by
+    // clamping the icon's own position into it. This slides continuously
+    // along whichever edge faces the icon and only settles on a corner when
+    // the icon is genuinely diagonal to the box - where picking the nearest
+    // of the four corners instead made the line jump between them as a drag
+    // crossed the diagonals.
+    const endPx = [
+      Math.min(Math.max(iconPx.x, x0), x1),
+      Math.min(Math.max(iconPx.y, y0), y1),
+    ];
+
+    // Start a few pixels out from the icon rather than on it, so the line
+    // reads as pointing at the return instead of growing out of it. Dropped
+    // entirely once the label is closer than that gap, where a line would be
+    // shorter than the space it is meant to leave.
+    const dx = endPx[0] - iconPx.x, dy = endPx[1] - iconPx.y;
+    const length = Math.hypot(dx, dy);
+    if (length <= LEADER_ICON_GAP_PX) continue;
+    const startPx = [
+      iconPx.x + (dx / length) * LEADER_ICON_GAP_PX,
+      iconPx.y + (dy / length) * LEADER_ICON_GAP_PX,
+    ];
+
+    const start = map.unproject(startPx), end = map.unproject(endPx);
+    features.push({
+      type: "Feature",
+      geometry: { type: "LineString", coordinates: [[start.lng, start.lat], [end.lng, end.lat]] },
+      // type/source so applyFilters()'s expression can hide this along with
+      // the label it points to - otherwise filtering out an aircraft (or
+      // ARTAS) would leave its leader line dangling with nothing at the
+      // other end.
+      properties: config.leaderProps?.(item)
+        ?? LABEL_LAYERS[config.offsetLayer].leaderProps(item),
+    });
   }
   map.getSource("label-leaders")?.setData({ type: "FeatureCollection", features });
 }
 
 function resetLabelOffsets() {
   state.labelOffsets.clear();
-  map.setLayoutProperty("aircraft", "text-offset", textOffsetExpr());
+  for (const layerId of Object.keys(LABEL_LAYERS)) {
+    map.setLayoutProperty(layerId, "text-offset", textOffsetExpr(layerId));
+  }
   updateLabelLeaders();
 }
 
@@ -1548,9 +2146,10 @@ function renderAircraft(list) {
   });
   renderTrailDots(list);
   updateLabelLeaders();
-  if (state.selected) {
-    const chosen = list.find((a) => a.address === state.selected);
-    if (chosen) showDetails(chosen);
+  const selectedId = selectedIdOn("aircraft");
+  if (selectedId) {
+    const chosen = list.find((a) => a.address === selectedId);
+    if (chosen) LABEL_LAYERS.aircraft.details(chosen);
   }
 }
 
@@ -1634,17 +2233,46 @@ function labelFor(a) {
   ].join("\n");
 }
 
-function select(address) {
-  // Set first: currentSelectionFilter() (and everything built from it below)
-  // reads state.selected fresh, so the expressions built here already see the
-  // new selection rather than the one being replaced.
-  state.selected = address;
+/** Repaints every selection-dependent style property on every label-bearing
+ *  layer from current state and theme. One pass over the registry rather than
+ *  a per-feed function, so a new layer cannot be added with half its
+ *  selection styling missing - which is how OGN and ARTAS drifted apart. */
+function refreshSelectionStyle() {
   const theme = THEMES[state.theme];
-  map.setLayoutProperty("aircraft", "icon-size", aircraftIconSizeExpr(theme));
-  map.setLayoutProperty("aircraft", "icon-image", aircraftIconImageExpr());
-  map.setPaintProperty("aircraft", "text-color", aircraftTextColorExpr(theme));
-  map.setPaintProperty("label-leaders", "line-color", aircraftTextColorExpr(theme));
-  map.setPaintProperty("trail-dots", "circle-color", trailDotsColorExpr(theme));
+  for (const layerId of SELECTABLE_LAYERS) {
+    const config = LABEL_LAYERS[layerId];
+    if (!map.getLayer(layerId)) continue;
+    map.setLayoutProperty(layerId, "icon-image", iconImageExpr(layerId, theme));
+    map.setLayoutProperty(layerId, "icon-size", iconSizeExpr(layerId, theme));
+    map.setPaintProperty(layerId, "text-color", textColorExpr(layerId, theme));
+    if (map.getLayer(config.trailDots)) {
+      map.setPaintProperty(config.trailDots, "circle-color", trailDotsColorExpr(layerId, theme));
+    }
+    if (map.getLayer(config.selectBox)) {
+      applySelectBoxFilter(layerId);
+      map.setLayoutProperty(config.selectBox, "visibility", selectBoxVisibility(theme));
+    }
+  }
+  // Guarded like the layers above: select() runs this, and select(null) is
+  // reachable from setMode() before the style has finished loading.
+  if (map.getLayer("label-leaders")) {
+    map.setPaintProperty("label-leaders", "line-color", textColorExpr("aircraft", theme));
+  }
+}
+
+/** Selects one feature on one layer, or clears the selection when called with
+ *  no arguments. The single entry point for both OGN aircraft and ARTAS
+ *  returns: what differs between them (which history to draw, which details
+ *  renderer) is looked up from LABEL_LAYERS, never branched on inline.
+ *
+ *  The details panel can only describe one thing at a time, so selecting
+ *  anything implicitly deselects whatever was selected before, on any layer. */
+function select(layerId = null, id = null) {
+  // Set first: selectionFilter() and everything built from it read
+  // state.selected fresh, so the expressions built below already see the new
+  // selection rather than the one being replaced.
+  state.selected = layerId && id != null ? { layerId, id: String(id) } : null;
+  refreshSelectionStyle();
 
   // Abandon whatever the previous selection was showing before anything is
   // fetched, so the old path never lingers over the new aircraft.
@@ -1653,34 +2281,61 @@ function select(address) {
   drawTrack(null);
   setTrackNote(null);
 
-  if (!address) return $("details").setAttribute("hidden", "");
-  // Playback already holds every position it can show, so its path is drawn
-  // from memory on the next frame; live has to go and ask for one.
-  if (state.mode === "live") loadTrack(address);
-  else renderPlaybackFrame();
+  if (!state.selected) return $("details").setAttribute("hidden", "");
 
-  const source = state.mode === "live"
-    ? (state.live?.aircraft ?? []).map(toStateFromLive)
-    : currentPlaybackStates();
-  const chosen = source.find((a) => a.address === address);
-  if (chosen) showDetails(chosen);
+  if (layerId === "aircraft") {
+    // Playback already holds every position it can show, so its path is drawn
+    // from memory on the next frame; live has to go and ask for one.
+    if (state.mode === "live") loadTrack(state.selected.id);
+    else renderPlaybackFrame();
+
+    const source = state.mode === "live"
+      ? (state.live?.aircraft ?? []).map(toStateFromLive)
+      : currentPlaybackStates();
+    const chosen = source.find((a) => a.address === state.selected.id);
+    if (chosen) LABEL_LAYERS.aircraft.details(chosen);
+    return;
+  }
+
+  // renderArtasFrame() (rather than a manual state.artasRendered lookup) is
+  // what draws the selected track's flown-so-far path onto the shared "track"
+  // source and fills the details panel - without it, a selection made while
+  // paused would show no history until the next tick.
+  renderArtasFrame();
 }
 
 const SEARCH_RESULT_LIMIT = 8;
 
-/** Matches against whatever's currently on screen (state.rendered - the same
- *  list renderAircraft() last drew), not the full history: the point is
- *  finding one aircraft among the dozens visible right now, not searching
- *  every flight ever captured. */
+/** Matches against whatever's currently on screen - the same lists the
+ *  renderers last drew - rather than the full history: the point is finding
+ *  one aircraft among the dozens visible right now, not searching every
+ *  flight ever captured.
+ *
+ *  Covers every label-bearing layer, so an ARTAS return is as findable as an
+ *  OGN aircraft. Each hit carries the layer it came from, which is what lets
+ *  one result list drive one select(). */
 function searchAircraft(query) {
   const q = query.trim().toLowerCase();
   if (!q) return [];
-  return (state.rendered ?? [])
-    .filter((a) =>
-      a.address?.toLowerCase().includes(q) ||
-      a.registration?.toLowerCase().includes(q) ||
-      a.cn?.toLowerCase().includes(q))
-    .slice(0, SEARCH_RESULT_LIMIT);
+  const hits = [];
+  for (const layerId of SELECTABLE_LAYERS) {
+    const config = LABEL_LAYERS[layerId];
+    for (const item of config.items()) {
+      const matched = config.search.fields(item)
+        .some((f) => f && String(f).toLowerCase().includes(q));
+      if (!matched) continue;
+      hits.push({
+        layerId,
+        id: String(item[config.idProp]),
+        title: config.search.title(item),
+        sub: config.search.sub(item),
+        lon: item.lon,
+        lat: item.lat,
+      });
+      if (hits.length >= SEARCH_RESULT_LIMIT) return hits;
+    }
+  }
+  return hits;
 }
 
 function renderSearchResults(matches, query) {
@@ -1691,24 +2346,25 @@ function renderSearchResults(matches, query) {
     return;
   }
   el.innerHTML = matches.length
-    ? matches.map((a) => `
-        <div class="search-result" data-address="${escapeHtml(a.address)}">
-          <span>${escapeHtml(a.registration || a.cn || "Unidentified")}</span>
-          <span class="addr mono">${escapeHtml(a.address)}</span>
+    ? matches.map((m) => `
+        <div class="search-result" data-layer="${escapeHtml(m.layerId)}" data-id="${escapeHtml(m.id)}">
+          <span>${escapeHtml(m.title)}</span>
+          <span class="addr mono">${escapeHtml(m.sub)}</span>
         </div>`).join("")
     : `<div class="search-result empty">No aircraft found</div>`;
   el.removeAttribute("hidden");
 }
 
-/** Selects the aircraft (as clicking its icon would) and flies the map to it
- *  - the two things "find" is actually for, together in one step. Keeps
- *  the current zoom if the reader is already closer than this; only zooms
- *  *in* to bring a far-off aircraft into view, never out. */
-function jumpToAircraft(address) {
-  const a = (state.rendered ?? []).find((r) => r.address === address);
-  if (!a) return;
-  select(address);
-  map.flyTo({ center: [a.lon, a.lat], zoom: Math.max(map.getZoom(), 11), duration: 800 });
+/** Selects the hit (as clicking its icon would) and flies the map to it - the
+ *  two things "find" is actually for, together in one step. Keeps the current
+ *  zoom if the reader is already closer than this; only zooms *in* to bring a
+ *  far-off aircraft into view, never out. */
+function jumpToTarget(layerId, id) {
+  const config = LABEL_LAYERS[layerId];
+  const item = config?.items().find((r) => String(r[config.idProp]) === String(id));
+  if (!item) return;
+  select(layerId, id);
+  map.flyTo({ center: [item.lon, item.lat], zoom: Math.max(map.getZoom(), 11), duration: 800 });
 }
 
 function currentPlaybackStates() {
@@ -1725,8 +2381,64 @@ function currentPlaybackStates() {
   });
 }
 
+// The details panel is shared between OGN aircraft and ARTAS returns (see
+// select() and LABEL_LAYERS[...].details), which describe different things through the same
+// six dt/dd rows - so the row labels have to switch with the content, or a
+// squawk code would sit under a label that still says "Heading".
+const DETAIL_LABELS_OGN = {
+  alt: "Altitude", speed: "Ground speed", track: "Heading", climb: "Climb",
+  address: "Address", type: "Type",
+};
+const DETAIL_LABELS_ARTAS = {
+  alt: "Altitude (FL)", speed: "Ground speed", track: "Squawk", climb: "Track type",
+  address: "Track no.", type: "Status",
+};
+function setDetailLabels(labels) {
+  for (const [key, text] of Object.entries(labels)) $(`d-${key}-label`).textContent = text;
+}
+
+// The side-tab colour/label are how the panel says which kind of thing it's
+// describing - ARTAS reuses its own AircraftPositionGreen so the tab reads
+// as the same "ARTAS" identity as the return itself; OGN gets its own accent
+// since aircraftText varies by theme and isn't meant to double as chrome.
+const OGN_TAB_COLOUR = "#F5821F";
+const ARTAS_TAB_COLOUR = THEMES.radar.aircraft;
+
+function setDetailsTab(colour, label) {
+  $("details").style.setProperty("--details-accent", colour);
+  $("details-tab").textContent = label;
+}
+
+/** Keeps the panel below the header bar, which wraps onto a second row in a
+ *  narrow viewport - a fixed top offset only ever cleared the first row. Read
+ *  fresh whenever the panel is (re)shown, and on resize since that's the only
+ *  thing that changes #bar's own height. */
+function positionDetailsPanel() {
+  $("details").style.top = `${$("bar").getBoundingClientRect().bottom + 10}px`;
+}
+window.addEventListener("resize", positionDetailsPanel);
+
+/** The seventh row - Selected Flight Level - only applies to ARTAS, and only
+ *  when the Mode S EHS field is actually populated (always blank in the
+ *  G-LGCA export this was built against), so it's hidden rather than shown
+ *  empty. Coloured with the theme's own SelectedLevelAmber where one exists,
+ *  falling back to the general "selected" accent under a theme that doesn't
+ *  name one (the dark theme, which ARTAS can still be viewed under). */
+function setSflRow(text, colour) {
+  const shown = text != null;
+  $("d-sfl-label").hidden = !shown;
+  $("d-sfl").hidden = !shown;
+  if (!shown) return;
+  $("d-sfl").textContent = text;
+  $("d-sfl").style.color = colour ?? "";
+}
+
 function showDetails(a) {
+  setDetailLabels(DETAIL_LABELS_OGN);
+  setSflRow(null);
+  setDetailsTab(OGN_TAB_COLOUR, "OPEN GLIDER NETWORK");
   $("details").removeAttribute("hidden");
+  positionDetailsPanel();
   $("d-title").textContent = callsignFor(a);
   $("d-subtitle").textContent = a.identified === false
     ? "identity withheld"
@@ -1737,7 +2449,31 @@ function showDetails(a) {
   $("d-climb").textContent = fmt(a.climb, 1, " m/s");
   $("d-address").textContent = a.address;
   $("d-type").textContent = AIRCRAFT_TYPES[a.type] ?? "—";
-  $("d-time").textContent = a.time ? a.time.replace("T", " ").slice(0, 19) + "Z" : "—";
+}
+
+/** ARTAS's counterpart to showDetails() - same panel, different field set:
+ *  no registration/owner concept here, just what the fused track reported. */
+function showArtasDetails(a) {
+  setDetailLabels(DETAIL_LABELS_ARTAS);
+  setDetailsTab(ARTAS_TAB_COLOUR, "ARTAS");
+  $("details").removeAttribute("hidden");
+  positionDetailsPanel();
+  $("d-title").textContent = a.ac_id || a.flight_identifier
+    || (a.track_number != null ? `Track ${a.track_number}` : "ARTAS");
+  $("d-subtitle").textContent = a.coasting ? "ARTAS system track · coasting" : "ARTAS system track";
+  const fl = a.calculated_height ?? a.mode_c;
+  $("d-alt").textContent = fl == null ? "—" : fl.toFixed(2);
+  const speed = a.calculated_ground_speed_kt ?? a.ground_speed_kt;
+  $("d-speed").textContent = speed == null ? "—" : `${Math.round(speed)} kt`;
+  $("d-track").textContent = a.mode_a || "—";
+  $("d-climb").textContent = a.track_type || "—";
+  $("d-address").textContent = a.track_number != null ? String(a.track_number) : "—";
+  $("d-type").textContent = a.coasting ? "Coasting" : "Tracking";
+  const theme = THEMES[state.theme];
+  setSflRow(
+    a.selected_flight_level != null ? `FL${a.selected_flight_level.toFixed(2)}` : null,
+    theme.selectedLevel ?? theme.selected
+  );
 }
 
 const fmt = (v, dp, unit) => (v == null ? "—" : `${Number(v).toFixed(dp)}${unit}`);
@@ -1871,16 +2607,23 @@ function applyTheme(id) {
   map.setPaintProperty("trails", "line-color", theme.trail);
   map.setPaintProperty("track-casing", "line-color", theme.bg);
   map.setPaintProperty("track", "line-color", theme.selected);
-  map.setPaintProperty("trail-dots", "circle-color", trailDotsColorExpr(theme));
 
   map.setLayoutProperty("receivers", "icon-size", receiverIconSizeExpr(theme));
 
-  map.setLayoutProperty("aircraft", "icon-image", aircraftIconImageExpr());
-  map.setLayoutProperty("aircraft", "icon-size", aircraftIconSizeExpr(theme));
-  map.setLayoutProperty("aircraft", "text-font", theme.fontStack);
-  map.setPaintProperty("aircraft", "text-color", aircraftTextColorExpr(theme));
-  map.setPaintProperty("aircraft", "text-halo-color", theme.bg);
-  map.setPaintProperty("label-leaders", "line-color", aircraftTextColorExpr(theme));
+  // Everything selection-dependent - icon image and size, text colour, trail
+  // dot colour, and whether the select box is drawn at all - comes from this
+  // one pass over LABEL_LAYERS, so a theme switch can never leave one feed
+  // styled and the other not.
+  refreshSelectionStyle();
+
+  for (const layerId of SELECTABLE_LAYERS) {
+    map.setLayoutProperty(layerId, "text-font", theme.fontStack);
+    map.setPaintProperty(layerId, "text-halo-color", theme.bg);
+    // The select box's own text is invisible (text-opacity: 0) but its font
+    // still has to match, or icon-text-fit sizes the box against different
+    // metrics than the visible label actually renders at.
+    map.setLayoutProperty(LABEL_LAYERS[layerId].selectBox, "text-font", theme.fontStack);
+  }
 
   if (map.getLayer("airspace-fill")) {
     map.setPaintProperty("airspace-fill", "fill-color", airspaceColour(theme));
@@ -1902,6 +2645,7 @@ function applyTheme(id) {
 
   registerAircraftIcons(theme);
   registerReceiverIcons(theme);
+  registerArtasIcons(theme);
   updateLegendSwatches(theme);
 
   // Covers the initial convergence call, which is not a click on either
@@ -1956,9 +2700,18 @@ function fillPanel(container, entries, hidden, kind) {
  *  feature list, so toggling one costs a repaint and not a re-render of every
  *  track. Applied to everything an aircraft draws, not just its icon, or hiding
  *  a category would leave its trails, breadcrumbs and paths behind. */
-const FILTERED_LAYERS = ["aircraft", "trails", "trail-dots", "track", "track-casing", "label-leaders"];
+const FILTERED_LAYERS = [
+  "aircraft", "trails", "trail-dots", "track", "track-casing", "label-leaders",
+  "artas", "artas-trail-dots",
+  // The select boxes filter too, or hiding a source would leave the outline
+  // of its selected label floating with nothing inside it.
+  "aircraft-select-box", "artas-select-box",
+];
 
-function applyFilters() {
+/** The current Aircraft-type / Source filter as a layer expression, or null
+ *  for "nothing hidden". Shared by applyFilters() and applySelectBoxFilter()
+ *  so a selection repaint can rebuild the box's filter without losing it. */
+function sourceFilterExpression() {
   const clauses = ["all"];
   if (state.hiddenTypes.size) {
     clauses.push(["!", ["in", ["get", "type"], ["literal", [...state.hiddenTypes]]]]);
@@ -1966,10 +2719,27 @@ function applyFilters() {
   if (state.hiddenSources.size) {
     clauses.push(["!", ["in", ["get", "source"], ["literal", [...state.hiddenSources]]]]);
   }
-  const expression = clauses.length > 1 ? clauses : null;
+  return clauses.length > 1 ? clauses : null;
+}
+
+/** The select box is a special case among FILTERED_LAYERS: its own filter is
+ *  what picks out the single selected feature, so the source/type filter has
+ *  to be ANDed onto it rather than replacing it - setting the source filter
+ *  alone would outline every feature on the layer. */
+function applySelectBoxFilter(layerId) {
+  const boxLayer = LABEL_LAYERS[layerId].selectBox;
+  if (!map.getLayer(boxLayer)) return;
+  const selection = selectionFilter(layerId);
+  const source = sourceFilterExpression();
+  map.setFilter(boxLayer, source ? ["all", selection, source] : selection);
+}
+
+function applyFilters() {
+  const expression = sourceFilterExpression();
   for (const layer of FILTERED_LAYERS) {
     if (map.getLayer(layer)) map.setFilter(layer, expression);
   }
+  for (const layerId of SELECTABLE_LAYERS) applySelectBoxFilter(layerId);
 
   // Airspace filters on its own property and its own layers: it shares nothing
   // with the aircraft expression above, and a hidden aircraft type must not
@@ -2017,6 +2787,10 @@ function updateFilterCounts() {
     byType.set(t, (byType.get(t) ?? 0) + 1);
     bySource.set(src, (bySource.get(src) ?? 0) + 1);
   }
+  // ARTAS is rendered on its own path (renderArtasFrame(), not renderAircraft()),
+  // so its count has to be folded in here rather than falling out of the loop
+  // above like every other source does.
+  if (state.artasRendered?.length) bySource.set("ARTAS", state.artasRendered.length);
   paintCounts($("options-type"), byType, (v) => Number(v));
   paintCounts($("options-source"), bySource, (v) => v);
   // Airspace counts are fixed by the AIP rather than by what is flying, so they
@@ -2105,22 +2879,20 @@ function setMode(mode) {
     state.playing = false;
     updatePlayButton();
     map.getSource("trails")?.setData({ type: "FeatureCollection", features: [] });
+    // ARTAS is historical-only - never populated outside a playback load.
+    state.artas = null;
+    state.artasRendered = null;
+    map.getSource("artas")?.setData({ type: "FeatureCollection", features: [] });
+    map.getSource("artas-trail-dots")?.setData({ type: "FeatureCollection", features: [] });
     startLive();
   } else {
     stopLive();
     setPresetRange(1);
-    setActivePreset(1);
     loadPlayback();
   }
 }
 
 function updatePlayButton() { $("play").textContent = state.playing ? "❚❚" : "▶"; }
-
-function setActivePreset(hours) {
-  for (const button of document.querySelectorAll(".preset")) {
-    button.classList.toggle("active", Number(button.dataset.hours) === hours);
-  }
-}
 
 /** The pickers are UTC, matching the API and the stored data - local time
  *  would silently shift every query by the offset, and again at the DST
@@ -2139,9 +2911,170 @@ function setPresetRange(hours) {
   if (bounds) toMs = Math.min(Math.max(toMs, bounds.earliestMs), bounds.latestMs);
   let fromMs = toMs - hours * 3600 * 1000;
   if (bounds) fromMs = Math.max(fromMs, bounds.earliestMs);
-  $("to").value = iso(toMs);
-  $("from").value = iso(fromMs);
+  setPickerValue("to", iso(toMs));
+  setPickerValue("from", iso(fromMs));
 }
+
+/* ----------------------------------------------------------- date picker -- */
+
+const MINUTE_STEPS = [0, 15, 30, 45];
+const DOW = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"];
+const MONTHS = ["January", "February", "March", "April", "May", "June", "July",
+                "August", "September", "October", "November", "December"];
+
+const utcDayKey = (d) => d.toISOString().slice(0, 10);
+const pad2 = (n) => String(n).padStart(2, "0");
+
+/** A calendar + time popover backing one hidden "YYYY-MM-DDTHH:mm" input.
+ *
+ * Replaces <input type="datetime-local">, which could do neither of the two
+ * things actually needed here: grey out dates inside its own min/max that
+ * capture never recorded, and offer a way to pick a time other than typing
+ * it. Everything is UTC, matching the API and the stored data - a local-time
+ * picker would silently shift every query by the offset, and again at the DST
+ * change.
+ *
+ * The value is written back to the hidden input untouched in format, so
+ * loadPlayback()/setPresetRange() and every other reader are unaffected.
+ */
+function createDatePicker(id) {
+  const input = $(id), button = $(`btn-${id}`), panel = $(`panel-${id}`);
+  // The month currently on screen, which is not the same as the selected day:
+  // paging back to look at an earlier month must not change the value.
+  let viewMs = Date.now();
+
+  const parts = () => {
+    const ms = input.value ? Date.parse(`${input.value}Z`) : NaN;
+    return Number.isNaN(ms) ? null : new Date(ms);
+  };
+
+  const dayAvailable = (d) => {
+    const a = state.availability;
+    // Unconstrained until /availability has been read, rather than greying
+    // out everything - a failed or slow fetch must not lock the picker.
+    if (!a?.days?.size) return true;
+    return a.days.has(utcDayKey(d));
+  };
+
+  function render() {
+    const selected = parts();
+    const view = new Date(viewMs);
+    const year = view.getUTCFullYear(), month = view.getUTCMonth();
+    const first = new Date(Date.UTC(year, month, 1));
+    const daysInMonth = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
+    // getUTCDay() is Sunday-based; the grid starts on Monday.
+    const lead = (first.getUTCDay() + 6) % 7;
+
+    const cells = [];
+    for (let i = 0; i < lead; i++) cells.push('<button class="datepicker-day blank" disabled></button>');
+    for (let day = 1; day <= daysInMonth; day++) {
+      const d = new Date(Date.UTC(year, month, day));
+      const key = utcDayKey(d);
+      const isSelected = selected && utcDayKey(selected) === key;
+      cells.push(
+        `<button class="datepicker-day${isSelected ? " selected" : ""}" data-day="${key}"` +
+        `${dayAvailable(d) ? "" : " disabled"}>${day}</button>`
+      );
+    }
+
+    const hour = selected ? selected.getUTCHours() : 0;
+    const minute = selected ? selected.getUTCMinutes() : 0;
+    const hourOpts = Array.from({ length: 24 }, (_, h) =>
+      `<option value="${h}"${h === hour ? " selected" : ""}>${pad2(h)}</option>`).join("");
+    // Snaps to the nearest step below, so a value carried in from a preset
+    // (which can land on any minute) still shows something truthful.
+    const minuteSel = MINUTE_STEPS.reduce((best, m) => (m <= minute ? m : best), 0);
+    const minuteOpts = MINUTE_STEPS.map((m) =>
+      `<option value="${m}"${m === minuteSel ? " selected" : ""}>${pad2(m)}</option>`).join("");
+
+    panel.innerHTML = `
+      <div class="datepicker-head">
+        <button type="button" data-page="-1">‹</button>
+        <span class="datepicker-month">${MONTHS[month]} ${year}</span>
+        <button type="button" data-page="1">›</button>
+      </div>
+      <div class="datepicker-grid">
+        ${DOW.map((d) => `<span class="datepicker-dow">${d}</span>`).join("")}
+        ${cells.join("")}
+      </div>
+      <div class="datepicker-time">
+        <span>Time</span>
+        <select data-time="hour">${hourOpts}</select>
+        <span>:</span>
+        <select data-time="minute">${minuteOpts}</select>
+        <span class="spacer">UTC</span>
+      </div>`;
+  }
+
+  function commit(dayKey, hour, minute) {
+    input.value = `${dayKey}T${pad2(hour)}:${pad2(minute)}`;
+    refreshButton();
+  }
+
+  function refreshButton() {
+    button.textContent = input.value ? input.value.replace("T", " ") + "Z" : "—";
+  }
+
+  panel.addEventListener("click", (e) => {
+    const page = e.target.closest("[data-page]");
+    if (page) {
+      const view = new Date(viewMs);
+      viewMs = Date.UTC(view.getUTCFullYear(), view.getUTCMonth() + Number(page.dataset.page), 1);
+      return render();
+    }
+    const dayButton = e.target.closest("[data-day]");
+    if (dayButton && !dayButton.disabled) {
+      const hour = Number(panel.querySelector('[data-time="hour"]').value);
+      const minute = Number(panel.querySelector('[data-time="minute"]').value);
+      commit(dayButton.dataset.day, hour, minute);
+      render();
+    }
+  });
+
+  panel.addEventListener("change", (e) => {
+    if (!e.target.matches("[data-time]")) return;
+    const selected = parts();
+    if (!selected) return;
+    const hour = Number(panel.querySelector('[data-time="hour"]').value);
+    const minute = Number(panel.querySelector('[data-time="minute"]').value);
+    commit(utcDayKey(selected), hour, minute);
+  });
+
+  button.onclick = (e) => {
+    e.stopPropagation();
+    const selected = parts();
+    if (selected) viewMs = selected.getTime();
+    render();
+    togglePanel(id);
+  };
+
+  return {
+    // Called when the value is set from outside (presets, mode switch) and
+    // when /availability finally lands - the grid has to be rebuilt then, or
+    // it would keep showing days as available that are now known not to be.
+    refresh: refreshButton,
+    refreshAvailability: () => { refreshButton(); if (!panel.hidden) render(); },
+  };
+}
+
+/** Writes a "YYYY-MM-DDTHH:mm" value into a picker, keeping its button label
+ *  in step. Everything that used to assign to $("from").value directly goes
+ *  through here instead. */
+function setPickerValue(id, value) {
+  $(id).value = value;
+  datePickerById[id]?.refresh();
+}
+
+const datePickerById = { from: createDatePicker("from"), to: createDatePicker("to") };
+const datePickers = Object.values(datePickerById);
+
+// Deliberately not inside map.on("load"): which days hold data is a property
+// of the capture, not of the map, and gating it on the basemap meant a failed
+// or slow style load left the picker silently offering every date as though
+// everything had been recorded. Refreshed periodically since "latest" keeps
+// moving as ingestion continues.
+loadAvailability();
+setInterval(loadAvailability, 60000);
 
 // What each filter panel hides, and everything it could hide. Keyed by the
 // data-all/data-none value on its buttons, so adding a panel is one entry here
@@ -2201,9 +3134,9 @@ $("basemap-opacity").oninput = (e) => {
 
 $("search").oninput = (e) => renderSearchResults(searchAircraft(e.target.value), e.target.value);
 $("search-results").onclick = (e) => {
-  const row = e.target.closest(".search-result[data-address]");
+  const row = e.target.closest(".search-result[data-layer]");
   if (!row) return;
-  jumpToAircraft(row.dataset.address);
+  jumpToTarget(row.dataset.layer, row.dataset.id);
   $("search").value = "";
   $("search-results").setAttribute("hidden", "");
 };
@@ -2215,7 +3148,7 @@ $("search").onkeydown = (e) => {
   } else if (e.key === "Enter") {
     const [first] = searchAircraft($("search").value);
     if (!first) return;
-    jumpToAircraft(first.address);
+    jumpToTarget(first.layerId, first.id);
     $("search").value = "";
     $("search-results").setAttribute("hidden", "");
   }
@@ -2229,22 +3162,7 @@ $("legend-toggle").onclick = () => {
 $("mode-live").onclick = () => setMode("live");
 $("mode-playback").onclick = () => setMode("playback");
 $("load").onclick = loadPlayback;
-$("details-close").onclick = () => select(null);
-
-for (const button of document.querySelectorAll(".preset")) {
-  button.onclick = () => {
-    const hours = Number(button.dataset.hours);
-    setPresetRange(hours);
-    setActivePreset(hours);
-    loadPlayback();
-  };
-}
-
-// A hand-edited field invalidates whichever preset produced the current
-// range, so its highlight would otherwise lie about how the range got there.
-for (const id of ["from", "to"]) {
-  $(id).onchange = () => setActivePreset(null);
-}
+$("details-close").onclick = () => select();
 
 for (const button of document.querySelectorAll(".speed")) {
   button.onclick = () => {
@@ -2268,6 +3186,7 @@ $("scrub").oninput = (e) => {
   const { startMs, endMs } = state.playback;
   state.clock = startMs + (Number(e.target.value) / 1000) * (endMs - startMs);
   renderPlaybackFrame();
+  renderArtasFrame();
 };
 
 $("reset-labels").onclick = resetLabelOffsets;

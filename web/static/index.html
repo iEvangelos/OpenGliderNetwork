@@ -25,16 +25,24 @@
   </div>
 
   <div class="group" id="range-controls" hidden>
-    <label>From <input type="datetime-local" id="from"></label>
-    <label>To <input type="datetime-local" id="to"></label>
-    <span id="availability-hint" class="muted"></span>
+    <!-- Custom pickers rather than <input type="datetime-local">: the native
+         control cannot grey out the gaps inside its own min/max range, and
+         offers no way to pick a time except typing it. The hidden inputs keep
+         the same ids and the same "YYYY-MM-DDTHH:mm" value the rest of the
+         app already reads. -->
+    <div class="filter datefield">
+      <span class="datefield-label">From</span>
+      <button type="button" class="filter-btn" id="btn-from">—</button>
+      <input type="hidden" id="from">
+      <div class="filter-panel datepicker" id="panel-from" hidden></div>
+    </div>
+    <div class="filter datefield">
+      <span class="datefield-label">To</span>
+      <button type="button" class="filter-btn" id="btn-to">—</button>
+      <input type="hidden" id="to">
+      <div class="filter-panel datepicker" id="panel-to" hidden></div>
+    </div>
     <button id="load">Load</button>
-    <span class="preset-group">
-      <button class="preset" data-hours="1">1h</button>
-      <button class="preset" data-hours="4">4h</button>
-      <button class="preset" data-hours="12">12h</button>
-      <button class="preset" data-hours="24">24h</button>
-    </span>
     <progress id="load-progress" hidden></progress>
   </div>
 
@@ -102,21 +110,21 @@
     <button class="speed" data-speed="8">8×</button>
     <button class="speed" data-speed="16">16×</button>
   </span>
-  <span id="playback-summary"></span>
 </footer>
 
 <aside id="details" hidden>
+  <div id="details-tab"></div>
   <button id="details-close" aria-label="Close">×</button>
   <h2 id="d-title">—</h2>
   <p id="d-subtitle" class="muted"></p>
   <dl>
-    <dt>Altitude</dt><dd id="d-alt">—</dd>
-    <dt>Ground speed</dt><dd id="d-speed">—</dd>
-    <dt>Heading</dt><dd id="d-track">—</dd>
-    <dt>Climb</dt><dd id="d-climb">—</dd>
-    <dt>Address</dt><dd id="d-address" class="mono">—</dd>
-    <dt>Type</dt><dd id="d-type">—</dd>
-    <dt>Last fix</dt><dd id="d-time">—</dd>
+    <dt id="d-alt-label">Altitude</dt><dd id="d-alt">—</dd>
+    <dt id="d-speed-label">Ground speed</dt><dd id="d-speed">—</dd>
+    <dt id="d-track-label">Heading</dt><dd id="d-track">—</dd>
+    <dt id="d-climb-label">Climb</dt><dd id="d-climb">—</dd>
+    <dt id="d-address-label">Address</dt><dd id="d-address" class="mono">—</dd>
+    <dt id="d-type-label">Type</dt><dd id="d-type">—</dd>
+    <dt id="d-sfl-label" hidden>Selected level</dt><dd id="d-sfl" hidden>—</dd>
   </dl>
   <p id="d-note" class="muted note" hidden></p>
 </aside>

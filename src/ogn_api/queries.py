@@ -156,6 +156,17 @@ AVAILABILITY_SQL = """
     SELECT min(time) AS earliest, max(time) AS latest FROM aircraft_positions
 """
 
+# Which days actually hold positions, for greying out empty dates in the
+# playback picker. min/max alone cannot do that: capture has real holes inside
+# its own span (an ingester stopped overnight leaves a day with nothing), and a
+# picker offering those dates sends the reader to an empty map with no
+# explanation. One row per day, so this stays small however long capture runs.
+COVERAGE_DAYS_SQL = """
+    SELECT DISTINCT date_trunc('day', time)::date AS day
+    FROM aircraft_positions
+    ORDER BY day
+"""
+
 # Bounding box is applied on the generated geography column so the GIST index
 # can be used. Passing NULLs disables it.
 BBOX_PREDICATE = """
@@ -232,6 +243,39 @@ AIRCRAFT_SQL = f"""
 """
 
 
+# ARTAS is a structurally different source from aircraft_positions: no device
+# database, no privacy opt-out, and its own track boundaries already encoded -
+# so no LAG()-based gap detection is needed the way PLAYBACK_SQL needs one for
+# OGN's continuous transmitters.
+#
+# Grouped by track_number, not flight_guid: measured against the loaded
+# G-LGCA export, flight_guid is only populated for *part* of a track_number's
+# span (ARTAS appears to backfill it once a post-coast reacquisition is
+# correlated to the earlier track), so COALESCE(flight_guid, track_number)
+# fractures one continuous radar track into extra pieces - verified directly,
+# track_number alone gives exactly the contiguous per-coast blocks that
+# min/max(time) grouped by track_number shows in the data.
+ARTAS_BBOX_PREDICATE = """
+    AND (%(west)s::float8 IS NULL OR p.geom && ST_MakeEnvelope(
+            %(west)s, %(south)s, %(east)s, %(north)s, 4326)::geography)
+"""
+
+ARTAS_PLAYBACK_SQL = f"""
+    SELECT DISTINCT ON (track_number, time_bucket(%(resolution)s::interval, time))
+           time_bucket(%(resolution)s::interval, time) AS bucket,
+           flight_guid, track_number, callsign, ac_id, flight_identifier,
+           latitude, longitude, mode_a, mode_c, calculated_height,
+           selected_flight_level, ground_speed_kt, calculated_ground_speed_kt,
+           track_type, coasting
+    FROM artas_positions p
+    WHERE time >= %(start)s AND time < %(end)s
+      AND latitude IS NOT NULL AND longitude IS NOT NULL
+      {ARTAS_BBOX_PREDICATE}
+    ORDER BY track_number, bucket, time DESC
+    LIMIT %(limit)s
+"""
+
+
 def playback_params(
     start: datetime,
     end: datetime,
@@ -246,6 +290,26 @@ def playback_params(
         "end": end,
         "resolution": resolution,
         "gap": gap,
+        "limit": limit,
+        "west": west,
+        "south": south,
+        "east": east,
+        "north": north,
+    }
+
+
+def artas_playback_params(
+    start: datetime,
+    end: datetime,
+    resolution: timedelta,
+    limit: int,
+    bbox: tuple[float, float, float, float] | None,
+) -> dict[str, Any]:
+    west, south, east, north = bbox if bbox else (None, None, None, None)
+    return {
+        "start": start,
+        "end": end,
+        "resolution": resolution,
         "limit": limit,
         "west": west,
         "south": south,
