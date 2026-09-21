@@ -19,6 +19,12 @@ const LIVE_POLL_MS = 3000;
 const TRAIL_MS = 5 * 60 * 1000;      // how much history to draw behind an aircraft
 const FIT_PADDING = 60;
 
+// Caps how often playback actually rebuilds the map (setData() + MapLibre's
+// own tiling is the expensive part, not the interpolation math), independent
+// of the requestAnimationFrame rate that advances the clock. Nothing above
+// this is visually distinguishable during playback, even at 1x.
+const PLAYBACK_RENDER_MS = 1000 / 24;
+
 // Controlled airspace and aerodromes, generated from the NATS AIP by
 // ogn-airspace. Static: the AIP is republished every AIRAC cycle, so
 // regenerating them is a manual step rather than something the map does at
@@ -46,9 +52,9 @@ const AIRSPACE_KINDS = {
 };
 
 // Everything that differs between the two map "skins". Deliberately confined to
-// what MapLibre actually paints - the surrounding chrome (bar, panels, legend
-// frame) stays the same regardless of which of these is active, so it is not
-// represented here at all.
+// what MapLibre actually paints - the surrounding chrome (bar, panels) stays
+// the same regardless of which of these is active, so it is not represented
+// here at all.
 const THEMES = {
   dark: {
     id: "dark", label: "Simple",
@@ -215,11 +221,6 @@ const TRAIL_DOT_OPACITY_EXPR = ["interpolate", ["linear"], ["get", "age"], 1, 0.
 // apart the six span 90 seconds, which is a visible tail on a circuit.
 const TRAIL_DOT_SPACING_MS = 15000;
 
-// A real radar contact holds position between sweeps rather than gliding
-// smoothly toward the next one - see renderArtasFrame(). 6s is a typical
-// primary/secondary revisit period.
-const ARTAS_REFRESH_MS = 6000;
-
 // History window for the selected aircraft's track. Long enough for a soaring
 // flight; the response is then cut back to the current flight, so asking for
 // more than was flown costs nothing on screen.
@@ -288,6 +289,11 @@ const ARTAS_ICON_SOURCES = {
 const ARTAS_ICON_FOR_TRACK_TYPE = { PSR: "psr", MDS: "mds", MDS_PSR: "mds-psr" };
 const artasIconFor = (trackType) => ARTAS_ICON_FOR_TRACK_TYPE[trackType] ?? "mds-psr";
 
+// For the Radar filter panel (buildFilterPanels()) - the same PSR/MDS/MDS_PSR
+// vocabulary as ARTAS_ICON_FOR_TRACK_TYPE, labelled for a reader rather than
+// an icon lookup.
+const TRACK_TYPES = { PSR: "Primary", MDS: "Secondary", MDS_PSR: "Combined" };
+
 // OGN aircraft type codes. 10 and 14 are unallocated in the specification but
 // do appear in the feed, so they are listed rather than silently unlabelled.
 const AIRCRAFT_TYPES = {
@@ -327,6 +333,7 @@ const state = {
   // details panel can only ever describe one of them at a time.
   selected: null,
   lastFrame: 0,
+  lastRender: 0,             // performance.now() of the last playback re-render - see PLAYBACK_RENDER_MS
   fitted: false,
   // Live has no history of its own - /live is one position per aircraft - so
   // the breadcrumbs are accumulated here across polls, keyed by address.
@@ -339,7 +346,12 @@ const state = {
   hiddenTypes: new Set(),
   hiddenSources: new Set(),
   hiddenAirspace: new Set(),
+  hiddenTrackTypes: new Set(),
   airspaceCounts: new Map(),
+  // Vertical-level filter: null bounds are unbounded, so { min:null, max:null }
+  // means "no band set" rather than "hide everything". invert swaps which side
+  // of the band gets dimmed. Dims rather than hides - see applyLevelFilter().
+  level: { min: null, max: null, invert: false },
   theme: initialTheme(),
   basemapVisible: initialBasemapVisible(),
   basemapOpacity: initialBasemapOpacity(),
@@ -536,9 +548,12 @@ async function initMap() {
         "text-color": textColorExpr("aircraft", THEMES.dark),
         "text-halo-color": THEMES.dark.bg,
         "text-halo-width": 0.6,
-        // A bare hex address is not an identity, so it is de-emphasised rather
-        // than competing with real registrations for attention.
-        "text-opacity": ["case", ["get", "hasIdentity"], 1, 0.45],
+        // icon-opacity/text-opacity (including the hasIdentity dimming a bare
+        // hex address gets, so it doesn't compete with real registrations for
+        // attention) are set together by applyLevelFilter(), called from the
+        // applyFilters() a few lines below - not here, so the level-band and
+        // identity rules combine in one place instead of one overwriting the
+        // other.
       },
     });
 
@@ -949,10 +964,7 @@ const selectBoxVisibility = (theme) =>
 
 
 /** A same-size canvas, drawn by the given callback. Every icon in the app -
- *  fetched-and-tinted or hand-drawn - is built through this one path, so a
- *  legend swatch (§ updateLegendSwatches) can reuse the exact same `draw`
- *  callback as the map icon via `.toDataURL()` instead of a second copy of
- *  the shape logic. */
+ *  fetched-and-tinted or hand-drawn - is built through this one path. */
 function makeIconCanvas(draw, size = ICON_PIXELS) {
   const canvas = document.createElement("canvas");
   canvas.width = canvas.height = size;
@@ -1425,7 +1437,13 @@ function drawTrack(coords, aircraft = {}) {
       ? [{
           type: "Feature",
           geometry: { type: "LineString", coordinates: coords },
-          properties: { type: aircraft.type ?? 0, source: aircraft.source ?? "Other" },
+          properties: {
+            type: aircraft.type ?? 0, source: aircraft.source ?? "Other",
+            // Only ever set for an ARTAS selection (see renderArtasFrame());
+            // absent for OGN, where sourceFilterExpression()'s track_type
+            // clause harmlessly no-ops on a missing property.
+            track_type: aircraft.track_type ?? null,
+          },
         }]
       : [],
   });
@@ -1702,6 +1720,18 @@ function lerpAngle(a, b, f) {
   return (a + delta * f + 360) % 360;
 }
 
+/** First index i such that times[i] >= value, or times.length if none do.
+ *  Lets a scan over a trailing window start where the window begins instead
+ *  of walking every point from the start of the track. */
+function lowerBound(times, value) {
+  let lo = 0, hi = times.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (times[mid] < value) lo = mid + 1; else hi = mid;
+  }
+  return lo;
+}
+
 /** Breadcrumbs for a playback track at time `t`, oldest first.
  *
  * Same spacing rule as live, applied to the loaded fixes instead of the poll
@@ -1754,9 +1784,8 @@ function renderPlaybackFrame() {
     if ($("show-trails").checked) {
       const since = state.clock - TRAIL_MS;
       const coords = [];
-      for (let i = 0; i < track.times.length; i++) {
-        if (track.times[i] > state.clock) break;
-        if (track.times[i] >= since) coords.push([track.points[i].lon, track.points[i].lat]);
+      for (let i = lowerBound(track.times, since); i < track.times.length && track.times[i] <= state.clock; i++) {
+        coords.push([track.points[i].lon, track.points[i].lat]);
       }
       coords.push([at.lon, at.lat]);
       if (coords.length > 1) {
@@ -1784,10 +1813,7 @@ function renderPlaybackFrame() {
 /** Sibling to renderPlaybackFrame(), for the independently-loaded ARTAS
  *  overlay. Never called from live mode - state.artas is only ever populated
  *  by loadPlayback(), and cleared on the switch to live (see setMode()). */
-/** Builds one rendered item from a track's interpolated position `at`
- *  (either the held/quantised one for the map, or the smooth one for the
- *  details panel - see renderArtasFrame()). Pulled out so both call sites
- *  build the exact same shape rather than drifting apart. */
+/** Builds one rendered item from a track's interpolated position `at`. */
 function artasItemAt(track, at) {
   return {
     // Matches the API's own grouping key - see the comment on
@@ -1813,20 +1839,13 @@ function renderArtasFrame() {
     return;
   }
 
-  // Real radar contacts hold position between sweeps rather than gliding
-  // smoothly between them - quantising the query time to a fixed cadence
-  // reproduces that. artasPositionAt(track, heldClock) only actually returns
-  // a different position once heldClock itself crosses to the next
-  // ARTAS_REFRESH_MS boundary, not every frame, so the on-map return and its
-  // data block hold still and then jump, the way a real scope does.
-  const heldClock = Math.floor(state.clock / ARTAS_REFRESH_MS) * ARTAS_REFRESH_MS;
-
   const rendered = [];
   const trailFeatures = [];
   let selectedCoords = null;
+  let selectedTrackType = null;
   const showTrails = $("show-trails").checked;
   for (const track of artas.tracks) {
-    const at = artasPositionAt(track, heldClock);
+    const at = artasPositionAt(track, state.clock);
     if (!at) continue;
     rendered.push(artasItemAt(track, at));
 
@@ -1838,7 +1857,10 @@ function renderArtasFrame() {
         trailFeatures.push({
           type: "Feature",
           geometry: { type: "Point", coordinates: dots[i] },
-          properties: { age: dots.length - i, source: "ARTAS" },
+          // track_type carried along so the Radar filter (hiddenTrackTypes)
+          // hides a track's breadcrumbs along with its return - see
+          // FILTERED_LAYERS/sourceFilterExpression().
+          properties: { age: dots.length - i, source: "ARTAS", track_type: at.track_type },
         });
       }
     }
@@ -1850,10 +1872,11 @@ function renderArtasFrame() {
     // unconditional drawTrack(null) call there would immediately erase it.
     if (String(track.track_number) === selectedIdOn("artas")) {
       selectedCoords = [];
-      for (let i = 0; i < track.times.length && track.times[i] <= heldClock; i++) {
+      for (let i = 0; i < track.times.length && track.times[i] <= state.clock; i++) {
         selectedCoords.push([track.points[i].lon, track.points[i].lat]);
       }
       selectedCoords.push([at.lon, at.lat]);
+      selectedTrackType = at.track_type;
     }
   }
 
@@ -1867,6 +1890,12 @@ function renderArtasFrame() {
         icon: artasIconFor(a.track_type),
         label: artasLabelFor(a),
         source: "ARTAS",
+        track_type: a.track_type,
+        // Feet, matching OGN's altFt (renderAircraft()) - flight levels are
+        // already hundreds of feet by definition, so this is a plain ×100,
+        // not a physical-unit conversion. calculated_height is the tracker's
+        // fused estimate, preferred over raw mode_c - see artasLabelFor().
+        altFt: (a.calculated_height ?? a.mode_c) == null ? null : (a.calculated_height ?? a.mode_c) * 100,
       },
     })),
   });
@@ -1877,14 +1906,9 @@ function renderArtasFrame() {
 
   const selectedId = selectedIdOn("artas");
   if (selectedId) {
-    drawTrack(selectedCoords, { source: "ARTAS" });
-    // Unlike the map return above, the details panel updates every frame
-    // regardless of the radar's own refresh cadence - it's a live readout
-    // panel, not the scope itself, so it keeps the smooth per-frame value.
-    const track = artas.tracks.find((t) => String(t.track_number) === selectedId);
-    const smooth = track && artasPositionAt(track, state.clock);
+    drawTrack(selectedCoords, { source: "ARTAS", track_type: selectedTrackType });
     const chosen = rendered.find((a) => a.trackId === selectedId);
-    if (chosen) LABEL_LAYERS.artas.details(smooth ? artasItemAt(track, smooth) : chosen);
+    if (chosen) LABEL_LAYERS.artas.details(chosen);
   }
 }
 
@@ -1905,18 +1929,27 @@ function artasLabelFor(a) {
 }
 
 /** Drives playback. Advancing by real elapsed time × speed keeps the animation
- *  honest on a slow frame instead of drifting. */
+ *  honest on a slow frame instead of drifting. The clock itself still advances
+ *  every animation frame, but the (expensive) map re-render is capped at
+ *  PLAYBACK_RENDER_MS - see its comment. Reaching the end of the range always
+ *  renders immediately regardless of that cap, so playback never stops on a
+ *  stale frame. */
 function tick(now) {
   if (state.playing && state.playback) {
     const elapsed = state.lastFrame ? now - state.lastFrame : 0;
     state.clock += elapsed * state.speed;
+    let finished = false;
     if (state.clock >= state.playback.endMs) {
       state.clock = state.playback.endMs;
       state.playing = false;
+      finished = true;
       updatePlayButton();
     }
-    renderPlaybackFrame();
-    renderArtasFrame();
+    if (finished || now - state.lastRender >= PLAYBACK_RENDER_MS) {
+      renderPlaybackFrame();
+      renderArtasFrame();
+      state.lastRender = now;
+    }
   }
   state.lastFrame = now;
   requestAnimationFrame(tick);
@@ -2135,6 +2168,11 @@ function renderAircraft(list) {
       properties: {
         address: a.address,
         alt: a.alt ?? 0,
+        // Feet, for the Level filter (app.js:applyLevelFilter) - shared with
+        // ARTAS's altFt so one band works across both feeds. null (not 0)
+        // when unknown, so a missing altitude is never treated as "on the
+        // ground" and dimmed by a low band.
+        altFt: a.alt == null ? null : a.alt * M_TO_FT,
         track: a.track ?? 0,
         type: a.type ?? 0,
         source: a.source ?? "Other",
@@ -2646,7 +2684,6 @@ function applyTheme(id) {
   registerAircraftIcons(theme);
   registerReceiverIcons(theme);
   registerArtasIcons(theme);
-  updateLegendSwatches(theme);
 
   // Covers the initial convergence call, which is not a click on either
   // radio - without this the switcher would show "Dark" selected even after
@@ -2670,6 +2707,7 @@ function buildFilterPanels() {
     state.hiddenAirspace,
     "airspace"
   );
+  fillPanel($("options-radar"), Object.entries(TRACK_TYPES), state.hiddenTrackTypes, "radar");
 }
 
 function fillPanel(container, entries, hidden, kind) {
@@ -2708,9 +2746,12 @@ const FILTERED_LAYERS = [
   "aircraft-select-box", "artas-select-box",
 ];
 
-/** The current Aircraft-type / Source filter as a layer expression, or null
- *  for "nothing hidden". Shared by applyFilters() and applySelectBoxFilter()
- *  so a selection repaint can rebuild the box's filter without losing it. */
+/** The current Aircraft-type / Source / Radar filter as a layer expression, or
+ *  null for "nothing hidden". Shared by applyFilters() and
+ *  applySelectBoxFilter() so a selection repaint can rebuild the box's filter
+ *  without losing it. The track_type clause only ever matches ARTAS features -
+ *  OGN features carry no track_type property, so ["get", "track_type"] reads
+ *  null on them and the clause harmlessly passes every one. */
 function sourceFilterExpression() {
   const clauses = ["all"];
   if (state.hiddenTypes.size) {
@@ -2718,6 +2759,9 @@ function sourceFilterExpression() {
   }
   if (state.hiddenSources.size) {
     clauses.push(["!", ["in", ["get", "source"], ["literal", [...state.hiddenSources]]]]);
+  }
+  if (state.hiddenTrackTypes.size) {
+    clauses.push(["!", ["in", ["get", "track_type"], ["literal", [...state.hiddenTrackTypes]]]]);
   }
   return clauses.length > 1 ? clauses : null;
 }
@@ -2764,13 +2808,14 @@ function applyFilters() {
     }
   }
 
+  applyLevelFilter();
   updateFilterBadges();
   updateFilterCounts();
 }
 
 function updateFilterBadges() {
   for (const [kind, hidden] of [["type", state.hiddenTypes], ["source", state.hiddenSources],
-                                ["airspace", state.hiddenAirspace]]) {
+                                ["airspace", state.hiddenAirspace], ["radar", state.hiddenTrackTypes]]) {
     const button = $(`btn-${kind}`);
     button.classList.toggle("filtered", hidden.size > 0);
     $(`badge-${kind}`).textContent = hidden.size ? `${hidden.size} hidden` : "";
@@ -2791,11 +2836,16 @@ function updateFilterCounts() {
   // so its count has to be folded in here rather than falling out of the loop
   // above like every other source does.
   if (state.artasRendered?.length) bySource.set("ARTAS", state.artasRendered.length);
+  const byTrackType = new Map();
+  for (const a of state.artasRendered ?? []) {
+    byTrackType.set(a.track_type, (byTrackType.get(a.track_type) ?? 0) + 1);
+  }
   paintCounts($("options-type"), byType, (v) => Number(v));
   paintCounts($("options-source"), bySource, (v) => v);
   // Airspace counts are fixed by the AIP rather than by what is flying, so they
   // come from the loaded file instead of the rendered aircraft.
   paintCounts($("options-airspace"), state.airspaceCounts, (v) => v);
+  paintCounts($("options-radar"), byTrackType, (v) => v);
 }
 
 function paintCounts(container, counts, cast) {
@@ -2806,42 +2856,69 @@ function paintCounts(container, counts, cast) {
   }
 }
 
-/** Keeps the legend's swatches truthful to whatever the map is actually
- *  drawing right now. The legend's own frame - font, panel, collapse button -
- *  never changes between themes, only these colours (and, for the two
- *  ground-station keys, the glyph itself) do.
- */
-function updateLegendSwatches(theme) {
-  const setSwatch = (className, style) => {
-    const el = document.querySelector(`.key.${className}`);
-    if (el) Object.assign(el.style, style);
-  };
+// How faint a filtered-out-by-level aircraft goes - dimmed, not hidden, so its
+// presence still registers without competing for attention. Unlike the
+// hide-filters above (type/source/radar), the level filter never removes a
+// feature: it grades opacity via a paint property instead of a layout filter.
+const LEVEL_DIM_OPACITY = 0.15;
 
-  setSwatch("aircraft", { background: theme.aircraft });
-  setSwatch("selected", { background: theme.selected });
-  setSwatch("aerodrome", { borderColor: theme.aerodrome });
-  for (const kind of ["CTR", "CTA", "TMA"]) {
-    const colour = theme.airspace ? theme.airspace[kind] : theme.airspaceUniform;
-    setSwatch(kind.toLowerCase(), { borderColor: colour, background: colour + "18" });
-  }
+/** UK convention: at or below the 6,000ft transition altitude, read in feet;
+ *  above it, read as a flight level. Standard pressure throughout - real QNH
+ *  isn't available here, so this is nominal rather than a live transition
+ *  altitude. */
+function formatLevelFt(ft) {
+  if (ft == null) return null;
+  return ft <= 6000 ? `${Math.round(ft).toLocaleString()} ft` : `FL${Math.round(ft / 100)}`;
+}
 
-  // These two change shape as well as colour in the radar theme, so they are
-  // drawn from the same functions as the map's own icon rather than styled
-  // with CSS - one shape definition, not two. Legend size is smaller than the
-  // map's ICON_PIXELS since it never needs to survive being scaled down.
-  const drawStation = theme.receiverIconKind === "square"
-    ? (ctx, size, colour) => drawSquare(ctx, colour, size)
-    : (ctx, size, colour) => drawStationDot(ctx, colour, theme.bg, size);
-  for (const [className, colour] of [["online", theme.receiverOnline], ["offline", theme.receiverOffline]]) {
-    const el = document.querySelector(`.key.${className}`);
-    if (!el) continue;
-    const canvas = makeIconCanvas((ctx, size) => drawStation(ctx, size, colour), 32);
-    Object.assign(el.style, {
-      background: `center / contain no-repeat url(${canvas.toDataURL()})`,
-      border: "none",
-      borderRadius: "0",
-    });
+function levelBadgeText() {
+  const { min, max, invert } = state.level;
+  if (min == null && max == null) return "";
+  const lo = formatLevelFt(min), hi = formatLevelFt(max);
+  const band = lo && hi ? `${lo}–${hi}` : lo ? `≥${lo}` : `≤${hi}`;
+  return invert ? `outside ${band}` : band;
+}
+
+/** Opacity expression for the vertical-level filter, shared by the aircraft
+ *  and artas layers - both carry altitude in feet as `altFt` (see
+ *  renderAircraft()/renderArtasFrame()) precisely so one band can be evaluated
+ *  the same way against either. A missing altitude is never dimmed: unknown is
+ *  not the same as "outside the band", and treating it that way would make
+ *  aircraft vanish for a reason the reader can't see on the map. */
+function levelOpacityExpr(prop) {
+  const { min, max, invert } = state.level;
+  if (min == null && max == null) return 1;
+  const clauses = ["all"];
+  if (min != null) clauses.push([">=", ["get", prop], min]);
+  if (max != null) clauses.push(["<=", ["get", prop], max]);
+  const withinBand = invert ? ["!", clauses] : clauses;
+  return ["case",
+    ["==", ["get", prop], null], 1,
+    withinBand, 1,
+    LEVEL_DIM_OPACITY,
+  ];
+}
+
+/** Applies the current level band as icon/text opacity on the aircraft and
+ *  artas layers, and refreshes the toolbar button. text-opacity on "aircraft"
+ *  also carries the pre-existing hasIdentity dimming (see its layer
+ *  definition) - recomputed here rather than left in the layer's initial
+ *  paint, so the two dimming rules combine instead of one silently
+ *  overwriting the other. */
+function applyLevelFilter() {
+  const opacity = levelOpacityExpr("altFt");
+  if (map.getLayer("aircraft")) {
+    map.setPaintProperty("aircraft", "icon-opacity", opacity);
+    map.setPaintProperty("aircraft", "text-opacity",
+      ["*", ["case", ["get", "hasIdentity"], 1, 0.45], opacity]);
   }
+  if (map.getLayer("artas")) {
+    map.setPaintProperty("artas", "icon-opacity", opacity);
+    map.setPaintProperty("artas", "text-opacity", opacity);
+  }
+  const active = state.level.min != null || state.level.max != null;
+  $("btn-level").classList.toggle("filtered", active);
+  $("badge-level").textContent = levelBadgeText();
 }
 
 function togglePanel(kind) {
@@ -3083,6 +3160,7 @@ const FILTER_SETS = {
   type: [state.hiddenTypes, () => Object.keys(AIRCRAFT_TYPES).map(Number)],
   source: [state.hiddenSources, () => SOURCES],
   airspace: [state.hiddenAirspace, () => [...Object.keys(AIRSPACE_KINDS), AERODROME_PANEL_VALUE]],
+  radar: [state.hiddenTrackTypes, () => Object.keys(TRACK_TYPES)],
 };
 
 for (const kind of Object.keys(FILTER_SETS)) {
@@ -3104,6 +3182,24 @@ for (const button of document.querySelectorAll("[data-all], [data-none]")) {
     applyFilters();
   };
 }
+
+// Level is a band, not a hidden-value set, so like View it sits outside
+// FILTER_SETS: there is no "All"/"None" to wire, just a button to open the
+// panel and inputs that act immediately. Left open on change for the same
+// reason as the basemap opacity slider - a reader adjusting the band wants to
+// see the map update, not have the panel close on them.
+const parseLevelInput = (v) => (v === "" ? null : Number(v));
+$("btn-level").onclick = (e) => { e.stopPropagation(); togglePanel("level"); };
+$("level-min").oninput = (e) => { state.level.min = parseLevelInput(e.target.value); applyLevelFilter(); };
+$("level-max").oninput = (e) => { state.level.max = parseLevelInput(e.target.value); applyLevelFilter(); };
+$("level-invert").onchange = (e) => { state.level.invert = e.target.checked; applyLevelFilter(); };
+$("level-clear").onclick = () => {
+  state.level = { min: null, max: null, invert: false };
+  $("level-min").value = "";
+  $("level-max").value = "";
+  $("level-invert").checked = false;
+  applyLevelFilter();
+};
 
 // The map-style radios are a single-select choice rather than a filter, so
 // they sit outside FILTER_SETS - there is no "All"/"None" to wire, just a
@@ -3152,11 +3248,6 @@ $("search").onkeydown = (e) => {
     $("search").value = "";
     $("search-results").setAttribute("hidden", "");
   }
-};
-
-$("legend-toggle").onclick = () => {
-  const open = $("legend").classList.toggle("collapsed") === false;
-  $("legend-toggle").setAttribute("aria-expanded", String(open));
 };
 
 $("mode-live").onclick = () => setMode("live");

@@ -75,6 +75,26 @@
       </div>
     </div>
     <div class="filter">
+      <button id="btn-level" class="filter-btn">Level <span class="badge" id="badge-level"></span> ▾</button>
+      <div class="filter-panel" id="panel-level" hidden>
+        <div class="level-controls">
+          <label>Min <input type="number" id="level-min" step="100" placeholder="ft"></label>
+          <label>Max <input type="number" id="level-max" step="100" placeholder="ft"></label>
+          <label class="toggle"><input type="checkbox" id="level-invert"> Invert</label>
+        </div>
+        <div class="filter-actions"><button id="level-clear" type="button">Clear</button></div>
+      </div>
+    </div>
+    <div class="filter">
+      <button id="btn-radar" class="filter-btn">Radar <span class="badge" id="badge-radar"></span> ▾</button>
+      <div class="filter-panel" id="panel-radar" hidden>
+        <div class="filter-actions">
+          <button data-all="radar">All</button><button data-none="radar">None</button>
+        </div>
+        <div class="filter-options" id="options-radar"></div>
+      </div>
+    </div>
+    <div class="filter">
       <button id="btn-view" class="filter-btn">View ▾</button>
       <div class="filter-panel" id="panel-view" hidden>
         <div class="filter-options" id="options-theme">
@@ -128,20 +148,6 @@
   </dl>
   <p id="d-note" class="muted note" hidden></p>
 </aside>
-
-<div id="legend" class="collapsed">
-  <button id="legend-toggle" aria-expanded="false" aria-controls="legend-items">Key</button>
-  <div id="legend-items">
-    <span><span class="key aircraft"></span>Aircraft</span>
-    <span><span class="key selected"></span>Selected</span>
-    <span><span class="key online"></span>Station online</span>
-    <span><span class="key offline"></span>offline</span>
-    <span><span class="key aerodrome"></span>Aerodrome</span>
-    <span><span class="key ctr"></span>CTR</span>
-    <span><span class="key cta"></span>CTA</span>
-    <span><span class="key tma"></span>TMA</span>
-  </div>
-</div>
 
 <div id="error" hidden></div>
 
