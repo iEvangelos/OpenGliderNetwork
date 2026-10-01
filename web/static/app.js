@@ -1708,9 +1708,20 @@ function setTrackNote(text) {
 /** Parses a track list from a /playback or /artas/playback response into the
  *  {times, points} shape positionAt()/artasPositionAt() binary-search over. */
 function parseTracks(data) {
+  // The API sends each track's points as parallel arrays (t in epoch ms, then
+  // one array per field) because per-point objects were most of the payload.
+  // Rebuilt into objects here so positionAt() and the renderers stay as they were.
   return data.tracks.map((t) => {
-    const times = t.points.map((p) => Date.parse(p.t));
-    return { ...t, times, points: t.points };
+    const cols = t.points;
+    const fields = Object.keys(cols).filter((k) => k !== "t");
+    const times = cols.t;
+    const points = new Array(times.length);
+    for (let i = 0; i < times.length; i++) {
+      const p = {};
+      for (const f of fields) p[f] = cols[f][i];
+      points[i] = p;
+    }
+    return { ...t, times, points };
   }).filter((t) => t.times.length > 0);
 }
 
@@ -2551,7 +2562,7 @@ function refreshMonitorPanel() {
 
   $("btn-monitor").classList.toggle("filtered", Boolean(m.a || m.b));
   $("btn-monitor").classList.toggle("alert", alert);
-  $("badge-monitor").textContent = alert ? "!" : ready ? "2" : m.a || m.b ? "1" : "";
+  setBadge("monitor", alert ? "Aircraft too close" : ready ? "2 selected" : m.a || m.b ? "1 selected" : "");
 
   $("monitor-overlay").hidden = !ready;
   if (!ready) return;
@@ -3198,12 +3209,21 @@ function applyFilters() {
   updateFilterCounts();
 }
 
+/** Filter state is shown as a dot on the button's corner (see .filtered in
+ *  style.css) with the detail in a tooltip. Putting the text inside the button
+ *  made it wider whenever something was selected, which pushed the bar onto a
+ *  second row; the bar's height must not depend on what is selected. */
+function setBadge(kind, text) {
+  $(`badge-${kind}`).textContent = text;
+  $(`btn-${kind}`).title = text;
+}
+
 function updateFilterBadges() {
   for (const [kind, hidden] of [["type", state.hiddenTypes], ["source", state.hiddenSources],
                                 ["airspace", state.hiddenAirspace], ["radar", state.hiddenTrackTypes]]) {
     const button = $(`btn-${kind}`);
     button.classList.toggle("filtered", hidden.size > 0);
-    $(`badge-${kind}`).textContent = hidden.size ? `${hidden.size} hidden` : "";
+    setBadge(kind, hidden.size ? `${hidden.size} hidden` : "");
   }
 }
 
@@ -3303,7 +3323,7 @@ function applyLevelFilter() {
   }
   const active = state.level.min != null || state.level.max != null;
   $("btn-level").classList.toggle("filtered", active);
-  $("badge-level").textContent = levelBadgeText();
+  setBadge("level", levelBadgeText());
 }
 
 function togglePanel(kind) {
@@ -3316,7 +3336,7 @@ function togglePanel(kind) {
 
 /* ---------------------------------------------------------------- chrome -- */
 
-function setStatus(text, cls = "") { const el = $("status"); el.textContent = text; el.className = cls; }
+function setStatus(text, cls = "") { const el = $("status"); el.textContent = text; el.title = text; el.className = cls; }
 function showError(text) { const el = $("error"); el.textContent = text; el.removeAttribute("hidden"); }
 function clearError() { $("error").setAttribute("hidden", ""); }
 const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) =>

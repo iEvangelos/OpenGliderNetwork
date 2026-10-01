@@ -130,7 +130,9 @@ label { color: var(--muted); display: flex; align-items: center; gap: 5px; }
 
 .toggle { cursor: pointer; user-select: none; }
 
-#status { color: var(--muted); font-size: 12px; min-width: 12ch; }
+/* Fixed width: status text changes constantly (loading progress, errors) and a
+   growing label would wrap the bar. Full text is in the title. */
+#status { color: var(--muted); font-size: 12px; width: 24ch; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #status.stalled { color: #ff8c42; }
 #status.error { color: #ff5c7a; }
 
@@ -233,19 +235,25 @@ body.playback .maplibregl-ctrl-bottom-right { bottom: 56px; }
 /* ---- filters ---- */
 
 .filter { position: relative; }
-.filter-btn .badge {
-  display: none;
-  background: var(--accent); color: #05231b;
-  border-radius: 9px; padding: 0 6px; font-size: 11px; font-weight: 600;
+/* The badge text is only a tooltip source (see setBadge in app.js); the visible
+   signal is a corner dot, which is out of flow so it cannot change the
+   button's width and wrap the bar onto another row. */
+.filter-btn { position: relative; white-space: nowrap; }
+.filter-btn .badge { display: none; }
+.filter-btn.filtered::after {
+  content: "";
+  position: absolute; top: -3px; right: -3px;
+  width: 9px; height: 9px; border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 2px var(--panel);
 }
-.filter-btn.filtered .badge { display: inline-block; }
 .filter-btn.filtered { border-color: var(--accent); }
 
 /* A near-miss overrides the ordinary "filtered" amber - it is not a filter
    state, and has to read as urgent rather than as a quiet reminder that a
    pair is set. */
 .filter-btn.alert { border-color: #ff3b30; }
-.filter-btn.alert .badge { background: #ff3b30; color: #2b0410; }
+.filter-btn.alert::after { background: #ff3b30; }
 
 .filter-panel {
   position: absolute; top: calc(100% + 6px); left: 0;

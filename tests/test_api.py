@@ -285,8 +285,8 @@ def test_playback_points_stay_inside_the_requested_window(client):
         "/playback", params={"from": start.isoformat(), "to": end.isoformat()}
     ).json()
     for track in body["tracks"]:
-        for point in track["points"]:
-            moment = datetime.fromisoformat(point["t"])
+        for ms in track["points"]["t"]:
+            moment = datetime.fromtimestamp(ms / 1000, timezone.utc)
             assert start - timedelta(seconds=60) <= moment <= end
 
 
@@ -308,7 +308,7 @@ def test_flight_segmentation_splits_on_a_gap(client):
     ).json()
     gap = timedelta(minutes=body["flight_gap_minutes"])
     for track in body["tracks"]:
-        times = [datetime.fromisoformat(p["t"]) for p in track["points"]]
+        times = [datetime.fromtimestamp(ms / 1000, timezone.utc) for ms in track["points"]["t"]]
         for earlier, later in zip(times, times[1:]):
             assert later - earlier <= gap, (
                 f"{track['address']} has a {later - earlier} hole inside one flight"

@@ -15,8 +15,9 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from typing import Annotated, Any
 
-from fastapi import Depends, FastAPI, HTTPException, Query
+from fastapi import Depends, FastAPI, HTTPException, Query, Response
 from fastapi.middleware.gzip import GZipMiddleware
+from fastapi.responses import JSONResponse
 from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
 
@@ -86,7 +87,17 @@ app = FastAPI(
 )
 # Tracks are highly repetitive JSON and compress by roughly an order of
 # magnitude, which matters most on the playback responses.
-app.add_middleware(GZipMiddleware, minimum_size=1000)
+#
+# compresslevel 5, not Starlette's default of 9: on a multi-megabyte body level 9
+# costs several times the CPU of 5 for a few percent smaller output, and that CPU
+# is spent on the request path before the first byte leaves.
+app.add_middleware(GZipMiddleware, minimum_size=1000, compresslevel=5)
+
+# Beacons arrive up to ~12h late (see migration 001), so a range that ended
+# longer ago than this can no longer change except by a device-database flip.
+# Such a response is safe for the browser to reuse; a recent one is not.
+SETTLED_AFTER = timedelta(hours=12)
+SETTLED_CACHE_SECONDS = 600
 
 
 def fetch(sql: str, params: dict[str, Any]) -> list[dict[str, Any]]:
@@ -183,6 +194,40 @@ class PlaybackWindow:
         self.start, self.end, self.span = start, end, span
 
 
+ARTAS_POINT_FIELDS = (
+    "t", "lat", "lon", "mode_a", "mode_c", "calculated_height",
+    "selected_flight_level", "ground_speed_kt", "calculated_ground_speed_kt",
+    "track_type", "coasting",
+)
+
+
+def _ms(moment: datetime) -> int:
+    return int(moment.timestamp() * 1000)
+
+
+def _iso(moment: datetime | None) -> str | None:
+    return moment.isoformat() if moment else None
+
+
+def _round(value: float | None, places: int) -> float | int | None:
+    if value is None:
+        return None
+    return round(value) if places == 0 else round(value, places)
+
+
+def _playback_response(content: dict[str, Any], window: PlaybackWindow) -> JSONResponse:
+    """Serialises directly, bypassing FastAPI's per-value jsonable_encoder pass.
+
+    Returning a dict from a route makes FastAPI walk and re-encode every value
+    before json.dumps ever runs - at a few hundred thousand points that walk is
+    a large share of the request. The content here is already plain JSON types.
+    """
+    response = JSONResponse(content)
+    if datetime.now(timezone.utc) - window.end > SETTLED_AFTER:
+        response.headers["Cache-Control"] = f"private, max-age={SETTLED_CACHE_SECONDS}"
+    return response
+
+
 @app.get("/playback")
 def playback(
     window: Annotated[PlaybackWindow, Depends()],
@@ -194,8 +239,15 @@ def playback(
         int | None,
         Query(ge=1, le=3600, description="override the automatic resolution"),
     ] = None,
-) -> dict[str, Any]:
-    """Aircraft tracks over a time range, bucketed to keep the response sane."""
+) -> Response:
+    """Aircraft tracks over a time range, bucketed to keep the response sane.
+
+    Each track's points are columnar - parallel arrays `t` (epoch ms), `lat`,
+    `lon`, `alt`, `track`, `speed`, `climb` - rather than one object per point.
+    Repeating seven key names and an ISO timestamp on every point was most of
+    the payload and most of the browser's parse time. Coordinates are rounded to
+    5 decimals (about 1 m), well inside GPS accuracy.
+    """
     box = _parse_bbox(bbox)
     resolution = (
         timedelta(seconds=resolution_seconds)
@@ -236,34 +288,34 @@ def playback(
                 "beacon_type": row["beacon_type"],
                 "source": row["source"],
                 "identified": row["identified"],
-                "points": [],
+                "points": {k: [] for k in ("t", "lat", "lon", "alt", "track", "speed", "climb")},
             }
-        track["points"].append(
-            {
-                "t": row["bucket"],
-                "lat": row["latitude"],
-                "lon": row["longitude"],
-                "alt": row["altitude"],
-                "track": row["track"],
-                "speed": row["ground_speed"],
-                "climb": row["climb_rate"],
-            }
-        )
+        points = track["points"]
+        points["t"].append(_ms(row["bucket"]))
+        points["lat"].append(_round(row["latitude"], 5))
+        points["lon"].append(_round(row["longitude"], 5))
+        points["alt"].append(_round(row["altitude"], 0))
+        points["track"].append(row["track"])
+        points["speed"].append(_round(row["ground_speed"], 0))
+        points["climb"].append(_round(row["climb_rate"], 1))
 
-    return {
-        "from": window.start,
-        "to": window.end,
-        "data_from": data_from,
-        "data_to": data_to,
-        "resolution_seconds": int(resolution.total_seconds()),
-        "flight_gap_minutes": int(FLIGHT_GAP.total_seconds() // 60),
-        "bbox": list(box) if box else None,
-        "points": sum(len(t["points"]) for t in tracks.values()),
-        "tracks": list(tracks.values()),
-        # Never silently clipped: a caller must be able to tell a truncated
-        # track from a real one.
-        "truncated": truncated,
-    }
+    return _playback_response(
+        {
+            "from": _iso(window.start),
+            "to": _iso(window.end),
+            "data_from": _iso(data_from),
+            "data_to": _iso(data_to),
+            "resolution_seconds": int(resolution.total_seconds()),
+            "flight_gap_minutes": int(FLIGHT_GAP.total_seconds() // 60),
+            "bbox": list(box) if box else None,
+            "points": len(rows),
+            "tracks": list(tracks.values()),
+            # Never silently clipped: a caller must be able to tell a truncated
+            # track from a real one.
+            "truncated": truncated,
+        },
+        window,
+    )
 
 
 @app.get("/artas/playback")
@@ -277,8 +329,10 @@ def artas_playback(
         int | None,
         Query(ge=1, le=3600, description="override the automatic resolution"),
     ] = None,
-) -> dict[str, Any]:
+) -> Response:
     """ARTAS (EUROCONTROL system track) returns over a time range.
+
+    Points are columnar, same as /playback.
 
     Unlike /playback this is never live - ARTAS is only ever a historical,
     manually-requested export, loaded ahead of time by a separate import tool.
@@ -323,35 +377,29 @@ def artas_playback(
                 "callsign": row["callsign"],
                 "ac_id": row["ac_id"],
                 "flight_identifier": row["flight_identifier"],
-                "points": [],
+                "points": {k: [] for k in ARTAS_POINT_FIELDS},
             }
-        track["points"].append(
-            {
-                "t": row["bucket"],
-                "lat": row["latitude"],
-                "lon": row["longitude"],
-                "mode_a": row["mode_a"],
-                "mode_c": row["mode_c"],
-                "calculated_height": row["calculated_height"],
-                "selected_flight_level": row["selected_flight_level"],
-                "ground_speed_kt": row["ground_speed_kt"],
-                "calculated_ground_speed_kt": row["calculated_ground_speed_kt"],
-                "track_type": row["track_type"],
-                "coasting": row["coasting"],
-            }
-        )
+        points = track["points"]
+        points["t"].append(_ms(row["bucket"]))
+        points["lat"].append(_round(row["latitude"], 5))
+        points["lon"].append(_round(row["longitude"], 5))
+        for field in ARTAS_POINT_FIELDS[3:]:
+            points[field].append(row[field])
 
-    return {
-        "from": window.start,
-        "to": window.end,
-        "data_from": data_from,
-        "data_to": data_to,
-        "resolution_seconds": int(resolution.total_seconds()),
-        "bbox": list(box) if box else None,
-        "points": sum(len(t["points"]) for t in tracks.values()),
-        "tracks": list(tracks.values()),
-        "truncated": truncated,
-    }
+    return _playback_response(
+        {
+            "from": _iso(window.start),
+            "to": _iso(window.end),
+            "data_from": _iso(data_from),
+            "data_to": _iso(data_to),
+            "resolution_seconds": int(resolution.total_seconds()),
+            "bbox": list(box) if box else None,
+            "points": len(rows),
+            "tracks": list(tracks.values()),
+            "truncated": truncated,
+        },
+        window,
+    )
 
 
 @app.get("/aircraft/{address}")
