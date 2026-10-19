@@ -23,7 +23,20 @@ const FIT_PADDING = 60;
 // own tiling is the expensive part, not the interpolation math), independent
 // of the requestAnimationFrame rate that advances the clock. Nothing above
 // this is visually distinguishable during playback, even at 1x.
-const PLAYBACK_RENDER_MS = 1000 / 24;
+//
+// Lowered to 10fps when the browser is rasterising WebGL on the CPU (no GPU,
+// e.g. a headless server): every setData() there costs several times more, and
+// at 24fps the main thread never gets a free frame.
+const SOFTWARE_GL = (() => {
+  try {
+    const gl = document.createElement("canvas").getContext("webgl");
+    const info = gl?.getExtension("WEBGL_debug_renderer_info");
+    const renderer = info ? String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL)) : "";
+    return !gl || /swiftshader|llvmpipe|software|basic render/i.test(renderer);
+  } catch { return true; }
+})();
+if (SOFTWARE_GL) document.documentElement.classList.add("software-gl");
+const PLAYBACK_RENDER_MS = SOFTWARE_GL ? 1000 / 10 : 1000 / 24;
 
 // Controlled airspace and aerodromes, generated from the NATS AIP by
 // ogn-airspace. Static: the AIP is republished every AIRAC cycle, so
@@ -748,7 +761,7 @@ async function initMap() {
     applyTheme(state.theme);
 
     refreshReceivers();
-    setInterval(refreshReceivers, 60000);
+    setInterval(() => { if (!document.hidden) refreshReceivers(); }, 60000);
 
     startLive();
     requestAnimationFrame(tick);
@@ -1106,11 +1119,11 @@ const selectBoxVisibility = (theme) =>
 function makeIconCanvas(draw, size = ICON_PIXELS) {
   const canvas = document.createElement("canvas");
   canvas.width = canvas.height = size;
-  draw(canvas.getContext("2d"), size);
+  draw(canvas.getContext("2d", { willReadFrequently: true }), size);
   return canvas;
 }
 const imageDataOf = (canvas) =>
-  canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height);
+  canvas.getContext("2d", { willReadFrequently: true }).getImageData(0, 0, canvas.width, canvas.height);
 
 /** Registers or replaces an image, preferring an in-place swap.
  *
@@ -1301,7 +1314,7 @@ function rasterise(svgText, colour, size = ICON_PIXELS) {
     image.onload = () => {
       const canvas = document.createElement("canvas");
       canvas.width = canvas.height = size;
-      const ctx = canvas.getContext("2d");
+      const ctx = canvas.getContext("2d", { willReadFrequently: true });
       ctx.drawImage(image, 0, 0, size, size);
       URL.revokeObjectURL(url);
       resolve(ctx.getImageData(0, 0, size, size));
@@ -1498,9 +1511,22 @@ function stopLive() {
   livePoller = null;
 }
 
+let pollInFlight = false;
+let lastHealth = null, lastHealthAt = 0;
+const HEALTH_POLL_MS = 15000;
+
 async function pollLive() {
+  // A hidden tab has nothing to draw, and a slow poll must not stack up behind
+  // itself on a struggling server.
+  if (document.hidden || pollInFlight) return;
+  pollInFlight = true;
   try {
-    const [live, health] = await Promise.all([api("/live"), api("/health")]);
+    const needHealth = !lastHealth || performance.now() - lastHealthAt > HEALTH_POLL_MS;
+    const [live, health] = await Promise.all([
+      api("/live"),
+      needHealth ? api("/health") : Promise.resolve(lastHealth),
+    ]);
+    if (needHealth) { lastHealth = health; lastHealthAt = performance.now(); }
     state.live = live;
     recordHistory(live.aircraft);
     // A poll started just before switching to Playback can still resolve
@@ -1520,8 +1546,15 @@ async function pollLive() {
     clearError();
   } catch (e) {
     setStatus(`API error: ${e.message}`, "error");
+  } finally {
+    pollInFlight = false;
   }
 }
+
+// Catch up immediately on returning to the tab instead of waiting out the interval.
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && livePoller) pollLive();
+});
 
 const toStateFromLive = (a) => ({
   address: a.address,
@@ -3594,7 +3627,7 @@ const datePickers = Object.values(datePickerById);
 // everything had been recorded. Refreshed periodically since "latest" keeps
 // moving as ingestion continues.
 loadAvailability();
-setInterval(loadAvailability, 60000);
+setInterval(() => { if (!document.hidden) loadAvailability(); }, 60000);
 
 // What each filter panel hides, and everything it could hide. Keyed by the
 // data-all/data-none value on its buttons, so adding a panel is one entry here

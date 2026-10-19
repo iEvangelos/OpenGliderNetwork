@@ -367,3 +367,7 @@ body.playback .monitor-overlay { bottom: 66px; }
   font: inherit;
 }
 .maplibregl-popup-tip { border-top-color: var(--border) !important; }
+
+/* No GPU: backdrop blur forces an extra CPU-composited pass over the map on
+   every frame, so drop it (the panels are already near-opaque). */
+.software-gl * { backdrop-filter: none !important; }

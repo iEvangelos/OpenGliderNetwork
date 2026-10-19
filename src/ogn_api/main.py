@@ -11,6 +11,7 @@ can drop a hypertable holding months of capture.
 
 import logging
 import os
+import time
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from typing import Annotated, Any
@@ -129,6 +130,17 @@ def health() -> dict[str, Any]:
     }
 
 
+# COVERAGE_DAYS_SQL does a DISTINCT over every position ever captured, and every
+# open browser re-asks once a minute. The answer moves slowly, so share it.
+AVAILABILITY_TTL_SECONDS = 60
+_availability_cache: tuple[float, dict[str, Any]] | None = None
+
+
+def _set_availability_cache(value: tuple[float, dict[str, Any]]) -> None:
+    global _availability_cache
+    _availability_cache = value
+
+
 @app.get("/availability")
 def availability() -> dict[str, Any]:
     """Time bounds of the captured history, for constraining a playback picker.
@@ -138,9 +150,15 @@ def availability() -> dict[str, Any]:
     span, and offering those dates sends the reader to an empty map with no
     explanation.
     """
+    now = time.monotonic()
+    cached = _availability_cache
+    if cached and now - cached[0] < AVAILABILITY_TTL_SECONDS:
+        return cached[1]
     row = fetch(queries.AVAILABILITY_SQL, {})[0]
     days = [r["day"].isoformat() for r in fetch(queries.COVERAGE_DAYS_SQL, {})]
-    return {"earliest": row["earliest"], "latest": row["latest"], "days": days}
+    result = {"earliest": row["earliest"], "latest": row["latest"], "days": days}
+    _set_availability_cache((now, result))
+    return result
 
 
 @app.get("/live")
