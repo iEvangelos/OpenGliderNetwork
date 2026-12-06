@@ -16,7 +16,6 @@ const API = "/api";
 const MAP_STYLE = "https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json";
 
 const LIVE_POLL_MS = 3000;
-const TRAIL_MS = 5 * 60 * 1000;      // how much history to draw behind an aircraft
 const FIT_PADDING = 60;
 
 // Caps how often playback actually rebuilds the map (setData() + MapLibre's
@@ -339,7 +338,7 @@ const AIRCRAFT_TYPES = {
 // hide a source" is exactly what a reader wants to do with it too.
 const SOURCES = [
   "ARTAS",
-  "FLARM", "ADS-B", "ADS-L", "APRS", "PilotAware", "SafeSky", "FANET",
+  "FLARM", "ADS-B", "adsb.fi", "ADS-L", "APRS", "PilotAware", "SafeSky", "FANET",
   "OGN tracker", "Naviter", "FlyMaster", "Capturs", "LT24", "MicroTrak",
   "Skylines", "Spider", "SPOT", "InReach", "Other",
 ];
@@ -958,7 +957,7 @@ const LABEL_LAYERS = {
     selectBox: "aircraft-select-box",
     trailDots: "trail-dots",
     search: {
-      fields: (a) => [a.address, a.registration, a.cn],
+      fields: (a) => [a.address, a.registration, a.cn, a.callsign],
       title: (a) => a.registration || a.cn || "Unidentified",
       sub: (a) => a.address,
     },
@@ -1561,7 +1560,7 @@ const toStateFromLive = (a) => ({
   lat: a.latitude, lon: a.longitude, alt: a.altitude,
   track: a.track, speed: a.ground_speed, climb: a.climb_rate,
   registration: a.registration, cn: a.competition_number,
-  model: a.aircraft_model, identified: a.identified,
+  model: a.aircraft_model, identified: a.identified, callsign: a.callsign,
   type: a.aircraft_type, source: a.source, time: a.time,
   dots: liveDots(a.address, a.time),
 });
@@ -1980,7 +1979,6 @@ function renderPlaybackFrame() {
   if (!pb) return;
 
   const aircraft = [];
-  const trails = [];
   let selectedCoords = null, selectedTrack = null;
   for (const track of pb.tracks) {
     const at = positionAt(track, state.clock);
@@ -1990,7 +1988,7 @@ function renderPlaybackFrame() {
       lat: at.lat, lon: at.lon, alt: at.alt,
       track: at.track, speed: at.speed, climb: at.climb,
       registration: track.registration, cn: track.competition_number,
-      model: track.aircraft_model, identified: track.identified,
+      model: track.aircraft_model, identified: track.identified, callsign: track.callsign,
       type: track.aircraft_type, source: track.source,
       time: new Date(state.clock).toISOString(),
       dots: playbackDots(track, state.clock),
@@ -2006,29 +2004,9 @@ function renderPlaybackFrame() {
       selectedCoords.push([at.lon, at.lat]);
       selectedTrack = { type: track.aircraft_type, source: track.source };
     }
-
-    if ($("show-trails").checked) {
-      const since = state.clock - TRAIL_MS;
-      const coords = [];
-      for (let i = lowerBound(track.times, since); i < track.times.length && track.times[i] <= state.clock; i++) {
-        coords.push([track.points[i].lon, track.points[i].lat]);
-      }
-      coords.push([at.lon, at.lat]);
-      if (coords.length > 1) {
-        trails.push({
-          type: "Feature",
-          geometry: { type: "LineString", coordinates: coords },
-          properties: {
-            address: track.address, alt: at.alt,
-            type: track.aircraft_type ?? 0, source: track.source ?? "Other",
-          },
-        });
-      }
-    }
   }
 
   renderAircraft(aircraft);
-  map.getSource("trails")?.setData({ type: "FeatureCollection", features: trails });
   drawTrack(selectedCoords, selectedTrack ?? {});
 
   const progress = (state.clock - pb.startMs) / (pb.endMs - pb.startMs);
@@ -2836,7 +2814,7 @@ function currentPlaybackStates() {
     return at ? [{
       address: track.address, ...at,
       registration: track.registration, cn: track.competition_number,
-      model: track.aircraft_model, identified: track.identified,
+      model: track.aircraft_model, identified: track.identified, callsign: track.callsign,
       type: track.aircraft_type, source: track.source,
       time: new Date(state.clock).toISOString(),
     }] : [];
@@ -2904,7 +2882,7 @@ function showDetails(a) {
   $("d-title").textContent = callsignFor(a);
   $("d-subtitle").textContent = a.identified === false
     ? "identity withheld"
-    : [a.model, a.cn && `CN ${a.cn}`].filter(Boolean).join(" · ") || "unidentified";
+    : [a.callsign, a.model, a.cn && `CN ${a.cn}`].filter(Boolean).join(" · ") || "unidentified";
   $("d-alt").textContent = fmt(a.alt, 0, " m");
   $("d-speed").textContent = fmt(a.speed, 0, " km/h");
   $("d-track").textContent = a.track == null ? "—" : `${Math.round(a.track)}°`;
@@ -3780,7 +3758,7 @@ refreshMonitorPanel();
 $("show-receivers").onchange = (e) =>
   map.setLayoutProperty("receivers", "visibility", e.target.checked ? "visible" : "none");
 
-// Covers the breadcrumbs and the playback trails. The selected aircraft's path
+// Covers the breadcrumb dots. The selected aircraft's path
 // is not a trail in this sense - it is there because it was asked for, so it
 // stays until the aircraft is deselected.
 $("show-trails").onchange = (e) => {

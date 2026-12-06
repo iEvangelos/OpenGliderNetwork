@@ -100,6 +100,31 @@ services:
       retries: 3
       start_period: 120s
 
+  # ADS-B from adsb.fi's open-data API, written into aircraft_positions with its
+  # own dstcall so the map can tell it apart from OGN's ADS-B relay. Polls the
+  # same area as the ingester (OGN_APRS_FILTER). A separate service rather than
+  # a thread in the ingester, so a third-party HTTP API misbehaving can never
+  # cost a single APRS beacon, and either can be stopped on its own.
+  adsbfi:
+    <<: *app
+    container_name: ogn-adsbfi
+    command: ["ogn-adsbfi-poll"]
+    environment:
+      <<: *app-env
+      OGN_HEARTBEAT_FILE: /tmp/ogn-heartbeat
+    depends_on:
+      db: { condition: service_healthy }
+      migrate: { condition: service_completed_successfully }
+    restart: unless-stopped
+    healthcheck:
+      # Touched on every successful response from adsb.fi, so this goes red if
+      # the API stops answering - not merely if nothing new arrived.
+      test: ["CMD-SHELL", "test $$(( $$(date +%s) - $$(stat -c %Y /tmp/ogn-heartbeat 2>/dev/null || echo 0) )) -lt 300"]
+      interval: 60s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+
   # No cron in a container, and no host cron either - this keeps the schedule
   # inside the stack where it is visible. The sync is idempotent (it diffs by
   # content hash), so the run at container start is harmless.

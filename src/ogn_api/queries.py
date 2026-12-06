@@ -62,6 +62,11 @@ SOURCE_EXPR = """
         WHEN 'OGSPID'  THEN 'Spider'
         WHEN 'OGSPOT'  THEN 'SPOT'
         WHEN 'OGNINRE' THEN 'InReach'
+        -- Not an OGN dstcall: written by ogn-adsbfi-poll for traffic polled
+        -- from adsb.fi. Its own label rather than folded into 'ADS-B', because
+        -- the same aircraft often arrives through OGN's relay too, and which
+        -- network heard it is the comparison worth being able to filter on.
+        WHEN 'ADSBFI'  THEN 'adsb.fi'
         ELSE 'Other'
     END AS source
 """
@@ -87,10 +92,18 @@ RESOLVED_AIRCRAFT_TYPE = """
 # Identity is nulled rather than the row dropped when a device opts out of
 # identification: the aircraft is still tracked and still drawn, it is just
 # anonymous.
+#
+# The registry is preferred where it has an answer; otherwise the identity the
+# fix itself carried (adsb.fi traffic, migration 008), since the OGN registry
+# holds almost no ICAO traffic and an airliner would otherwise be a bare hex
+# code. The opt-out still covers both: a device that withheld identity in the
+# registry is not re-identified by what it transmits.
 IDENTITY_COLUMNS = """
-    CASE WHEN d.identified IS FALSE THEN NULL ELSE d.registration END AS registration,
+    CASE WHEN d.identified IS FALSE THEN NULL ELSE COALESCE(d.registration, p.registration) END AS registration,
     CASE WHEN d.identified IS FALSE THEN NULL ELSE d.cn END AS competition_number,
-    CASE WHEN d.identified IS FALSE THEN NULL ELSE d.aircraft_model END AS aircraft_model,
+    CASE WHEN d.identified IS FALSE THEN NULL ELSE COALESCE(d.aircraft_model, p.icao_type) END AS aircraft_model,
+    CASE WHEN d.identified IS FALSE THEN NULL ELSE p.callsign END AS callsign,
+    CASE WHEN d.identified IS FALSE THEN NULL ELSE p.squawk END AS squawk,
     COALESCE(d.identified, TRUE) AS identified
 """
 
@@ -123,7 +136,8 @@ LIVE_SQL = f"""
         SELECT DISTINCT ON (address)
                address, time, received_at, latitude, longitude, altitude,
                track, ground_speed, climb_rate, aircraft_type, beacon_type,
-               dstcall, receiver_name, no_tracking, stealth
+               dstcall, receiver_name, no_tracking, stealth,
+               registration, callsign, icao_type, squawk
         FROM aircraft_positions
         WHERE time > now() - %(window)s::interval
           AND address IS NOT NULL
@@ -198,7 +212,7 @@ PLAYBACK_SQL = f"""
                time_bucket(%(resolution)s::interval, time) AS bucket,
                address, time, latitude, longitude, altitude, track,
                ground_speed, climb_rate, aircraft_type, beacon_type, dstcall,
-               no_tracking, stealth
+               no_tracking, stealth, registration, callsign, icao_type, squawk
         FROM aircraft_positions p
         WHERE time >= %(start)s AND time < %(end)s
           AND address IS NOT NULL

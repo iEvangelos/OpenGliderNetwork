@@ -25,6 +25,7 @@ api = [
 
 [project.scripts]
 ogn-livefeedlisten = "ogn_utilities.ogn_live_feed_capture:main"
+ogn-adsbfi-poll = "ogn_utilities.adsbfi_poll:main"
 ogn-ddb-sync = "ogn_utilities.ogn_device_db_capture:main"
 ogn-devicedb-snapshot = "ogn_utilities.ogn_device_db_capture:main"  # older name, kept working
 ogn-migrate = "ogn_utilities.migrate:main"

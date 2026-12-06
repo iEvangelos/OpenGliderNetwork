@@ -113,6 +113,47 @@ Expect roughly a third of observed aircraft to resolve. Gliders match at about
 91%, but ICAO-addressed ADS-B traffic is mostly absent — it is a glider registry,
 and airliners are not in it.
 
+## ADS-B from adsb.fi
+
+OGN relays some ADS-B itself (dstcall `OGADSB`), but only what its own ground
+stations happen to decode on 1090 MHz. The `adsbfi` service polls
+[adsb.fi](https://adsb.fi)'s open-data API for the same area as the ingester
+(derived from `OGN_APRS_FILTER`) and writes into `aircraft_positions`, so live,
+playback, the filters and the privacy rules all apply unchanged. Over a measured
+24 hours it saw about twice as many distinct aircraft as OGN's relay.
+
+```bash
+docker compose logs -f adsbfi
+```
+
+- **Its own source.** Rows carry dstcall `ADSBFI` and appear as **adsb.fi** in
+  the Source filter, separate from OGN's **ADS-B**. The same airliner often
+  arrives through both, and which network heard it is the comparison worth
+  filtering on. Addresses are upper-cased to match OGN, so `/live` still shows
+  each aircraft once.
+- **Identity travels with the fix.** The OGN registry holds almost no ICAO
+  traffic, so migration 008 adds `registration`, `callsign`, `icao_type` and
+  `squawk` columns. The API prefers the registry and falls back to these. They
+  are NULL for every OGN row.
+- **Units are converted** to OGN's: metres, km/h, m/s. Altitude is geometric
+  where available, because OGN's are GPS altitudes. Mixing in barometric
+  altitude would make a dual-source aircraft step by the QNH difference.
+- **Repeats are not stored.** A snapshot repeats an aircraft's last position
+  until a new one is decoded, so only fixes newer than the last one written are
+  inserted. That is about 20–27 rows/s at peak with the default 5-second poll.
+- **LADD-listed aircraft** (an owner's request not to be shown publicly) are
+  stored with `no_tracking` set, so the API hides them like an OGN opt-out.
+  Airside vehicles (emitter categories C1/C2) and non-ICAO `~` addresses are
+  skipped.
+
+adsb.fi asks that its public endpoints be called at most once a second and
+used non-commercially. The interval cannot be set below one second. Check
+their current terms before using this beyond a prototype.
+
+The healthcheck tracks whether adsb.fi is *answering*, not whether rows were
+written. A database outage drops that poll's batch, counted in the summary line,
+and the next poll carries newer fixes anyway.
+
 ## ARTAS imports
 
 ARTAS is EUROCONTROL's multi-sensor tracker — the fused radar picture a
@@ -297,7 +338,8 @@ repaint rather than a re-render:
 - **Aircraft type** — the OGN type codes: glider, tow plane, powered, jet and
   so on.
 - **Source** — how the position was transmitted: FLARM, ADS-B, ADS-L,
-  PilotAware, SafeSky, FANET and the rest.
+  PilotAware, SafeSky, FANET and the rest, plus adsb.fi for traffic polled
+  from there rather than relayed by OGN.
 
 Each panel shows a live count per option against the current data, so it is
 clear what hiding one would cost. Filters apply to everything an aircraft draws
@@ -343,6 +385,8 @@ blank canvas that looks like missing data.
 | `OGN_LIVE_WINDOW_SECONDS` | `120` | How recently an aircraft must have been heard to count as live. |
 | `OGN_FLIGHT_GAP_MINUTES` | `10` | Silence after which a track is treated as a new flight. |
 | `OGN_MAX_PLAYBACK_DAYS` | `7` | Longest range `/playback` will accept. |
+| `OGN_ADSBFI_INTERVAL` | `5` | Seconds between adsb.fi polls. Floored at 1, the provider's rate limit. |
+| `OGN_ADSBFI_URL` | `https://opendata.adsb.fi/api/v2` | adsb.fi API base. |
 | `OGN_ARTAS_DIR` | `data/artas` | Folder holding `incoming/`, `imported/` and `failed/` for ARTAS CSV imports. |
 
 ## Liveness
